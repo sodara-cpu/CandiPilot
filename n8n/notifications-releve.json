@@ -1,0 +1,130 @@
+{
+ "name": "CandiPilot - Notifications (relève, n8n sur le Mac)",
+ "nodes": [
+  {
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "minutes",
+       "minutesInterval": 5
+      }
+     ]
+    }
+   },
+   "name": "Toutes les 5 min",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    0,
+    0
+   ],
+   "id": "d1"
+  },
+  {
+   "parameters": {
+    "url": "={{ $env.CANDIPILOT_URL }}/api/hooks/notifications",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "X-CandiPilot-Secret",
+       "value": "={{ $env.CANDIPILOT_HOOKS_SECRET }}"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "name": "Notifications en attente",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    220,
+    0
+   ],
+   "id": "d2"
+  },
+  {
+   "parameters": {
+    "sendTo": "={{ $json.email }}",
+    "subject": "={{ $json.subject }}",
+    "message": "=<p>Bonjour {{ $json.first_name }},</p><p>{{ $json.message }}</p><p><a href=\"{{ $json.link }}\">Ouvrir CandiPilot</a></p>",
+    "options": {}
+   },
+   "name": "E-mail (compte expéditeur CandiPilot)",
+   "type": "n8n-nodes-base.gmail",
+   "typeVersion": 2.1,
+   "position": [
+    440,
+    0
+   ],
+   "id": "d3"
+  },
+  {
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $env.CANDIPILOT_URL }}/api/hooks/notifications/ack",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "X-CandiPilot-Secret",
+       "value": "={{ $env.CANDIPILOT_HOOKS_SECRET }}"
+      }
+     ]
+    },
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ ids: $('Notifications en attente').all().map(i => i.json.id) }) }}",
+    "options": {}
+   },
+   "name": "Confirmer l'envoi",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    660,
+    0
+   ],
+   "id": "d4",
+   "executeOnce": true
+  }
+ ],
+ "connections": {
+  "Toutes les 5 min": {
+   "main": [
+    [
+     {
+      "node": "Notifications en attente",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Notifications en attente": {
+   "main": [
+    [
+     {
+      "node": "E-mail (compte expéditeur CandiPilot)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "E-mail (compte expéditeur CandiPilot)": {
+   "main": [
+    [
+     {
+      "node": "Confirmer l'envoi",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}

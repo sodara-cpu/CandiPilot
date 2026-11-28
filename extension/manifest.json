@@ -1,57 +1,10 @@
 {
   "manifest_version": 3,
   "name": "CandiPilot",
-  "version": "0.6.0",
-  "description": "Ton copilote de candidatures : cherche et postule avec tes propres sessions (JobTeaser…), remplit n'importe quel formulaire.",
-  "permissions": [
-    "storage",
-    "alarms",
-    "tabs",
-    "scripting",
-    "cookies",
-    "activeTab"
-  ],
-  "host_permissions": [
-    "https://*.jobteaser.com/*",
-    "https://*.linkedin.com/*",
-    "https://*.welcometothejungle.com/*",
-    "https://*.greenhouse.io/*",
-    "https://*.lever.co/*",
-    "https://*.myworkdayjobs.com/*",
-    "https://*.myworkdaysite.com/*",
-    "https://*.smartrecruiters.com/*",
-    "https://*.ashbyhq.com/*",
-    "https://*.workable.com/*",
-    "https://*.teamtailor.com/*",
-    "https://*.onrender.com/*",
-    "http://127.0.0.1/*",
-    "http://localhost/*"
-  ],
-  "background": {
-    "service_worker": "background.js",
-    "type": "module"
-  },
-  "action": {
-    "default_popup": "popup.html",
-    "default_title": "CandiPilot"
-  },
-  "icons": {
-    "128": "icon128.png"
-  },
-  "content_scripts": [
-    {
-      "matches": [
-        "https://*.onrender.com/*",
-        "http://127.0.0.1/*",
-        "http://localhost/*"
-      ],
-      "js": [
-        "link.js"
-      ],
-      "run_at": "document_idle"
-    }
-  ],
-  "optional_host_permissions": [
-    "https://*/*"
-  ]
+  "version": "2.0.0",
+  "description": "Les mains de CandiPilot : ouvre les offres, exécute les actions décidées par Claude, s'arrête quand tu dois intervenir.",
+  "permissions": ["storage", "tabs", "scripting", "alarms", "notifications"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "CandiPilot" }
 }

@@ -1,0 +1,91 @@
+{
+ "name": "CandiPilot - Récapitulatif du soir",
+ "nodes": [
+  {
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "cronExpression",
+       "expression": "0 19 * * *"
+      }
+     ]
+    }
+   },
+   "name": "Chaque soir 19 h",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    0,
+    0
+   ],
+   "id": "c1"
+  },
+  {
+   "parameters": {
+    "url": "={{ $env.CANDIPILOT_URL }}/api/hooks/digest",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "X-CandiPilot-Secret",
+       "value": "={{ $env.CANDIPILOT_HOOKS_SECRET }}"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "name": "Lire le récapitulatif",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    220,
+    0
+   ],
+   "id": "c2"
+  },
+  {
+   "parameters": {
+    "sendTo": "={{ $json.email }}",
+    "subject": "=CandiPilot : {{ $json.sent_last_24h }} candidature(s) envoyée(s) aujourd'hui",
+    "message": "=<p>Bonjour {{ $json.first_name }},</p><p>Envoyées sur 24 h : {{ $json.sent_last_24h }}</p><p>À faire par toi : {{ $json.to_do.length }}</p>{{ $json.to_do.map(t => '<li>' + t.company + ' · ' + t.title + ' (' + t.reason + ')</li>').join('') }}",
+    "options": {}
+   },
+   "name": "E-mail récapitulatif",
+   "type": "n8n-nodes-base.gmail",
+   "typeVersion": 2.1,
+   "position": [
+    440,
+    0
+   ],
+   "id": "c3"
+  }
+ ],
+ "connections": {
+  "Chaque soir 19 h": {
+   "main": [
+    [
+     {
+      "node": "Lire le récapitulatif",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Lire le récapitulatif": {
+   "main": [
+    [
+     {
+      "node": "E-mail récapitulatif",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}

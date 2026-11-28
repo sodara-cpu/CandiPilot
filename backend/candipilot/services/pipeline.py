@@ -1,0 +1,212 @@
+"""Orchestration : découverte → analyse (matching) → préparation (CV + lettre) → file d'envoi.
+
+Chaque étape est une tâche de fond idempotente exécutée par le worker. La machine à états (AppStatus)
+est la seule source de vérité ; Claude propose, ces règles déterministes autorisent.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ..config import get_settings
+from ..models import (AppStatus, Application, Document, Event, Offer, SiteLevel, SubmitMode, User, now)
+from . import discovery, documents, notify, queue, sites
+from .brain import get_brain
+
+log = logging.getLogger("candipilot.pipeline")
+
+
+# ---------------------------------------------------------------- journal et transitions
+
+def journal(db: Session, user_id: int, kind: str, message: str, application_id: int | None = None, **data) -> None:
+    db.add(Event(user_id=user_id, application_id=application_id, kind=kind, message=message[:2000], data=data))
+
+
+ALLOWED = {
+    AppStatus.matched: {AppStatus.preparing, AppStatus.skipped},
+    AppStatus.preparing: {AppStatus.queued, AppStatus.awaiting_validation, AppStatus.failed, AppStatus.skipped},
+    AppStatus.awaiting_validation: {AppStatus.queued, AppStatus.skipped},
+    AppStatus.queued: {AppStatus.applying, AppStatus.skipped},
+    AppStatus.applying: {AppStatus.applying, AppStatus.needs_user, AppStatus.prefilled, AppStatus.submitted,
+                         AppStatus.uncertain, AppStatus.failed, AppStatus.skipped, AppStatus.queued},
+    AppStatus.needs_user: {AppStatus.queued, AppStatus.applying, AppStatus.skipped, AppStatus.submitted, AppStatus.failed},
+    AppStatus.prefilled: {AppStatus.applying, AppStatus.submitted, AppStatus.uncertain, AppStatus.skipped, AppStatus.queued},
+    AppStatus.uncertain: {AppStatus.submitted, AppStatus.failed, AppStatus.queued},
+    AppStatus.failed: {AppStatus.queued, AppStatus.skipped},
+    AppStatus.submitted: set(),
+    AppStatus.skipped: {AppStatus.queued},
+}
+
+
+class TransitionError(ValueError):
+    pass
+
+
+def transition(db: Session, app: Application, to: AppStatus, message: str = "", **data) -> None:
+    if to != app.status and to not in ALLOWED[app.status]:
+        raise TransitionError(f"Transition interdite : {app.status.value} → {to.value}")
+    frm = app.status
+    app.status = to
+    if to == AppStatus.submitted:
+        app.submitted_at = now()
+    journal(db, app.user_id, "status", message or f"{frm.value} → {to.value}", app.id, frm=frm.value, to=to.value, **data)
+
+
+# ---------------------------------------------------------------- données du candidat transmises à Claude
+
+def candidate_dict(user: User) -> dict:
+    p = user.profile
+    return {"first_name": p.first_name, "last_name": p.last_name, "email": user.email, "phone": p.phone,
+            "city": p.city, "linkedin_url": p.linkedin_url, "availability": p.availability} if p else {"email": user.email}
+
+
+def prefs_dict(user: User) -> dict:
+    p = user.preferences
+    if not p:
+        return {}
+    return {"jobs": p.jobs, "locations": p.locations, "contracts": p.contracts, "exclusions": p.exclusions,
+            "start_date": p.start_date, "min_score": p.min_score}
+
+
+def offer_dict(o: Offer) -> dict:
+    return {"title": o.title, "company": o.company, "location": o.location, "contract": o.contract,
+            "remote": o.remote, "description": (o.description or "")[:6000], "url": o.url}
+
+
+# ---------------------------------------------------------------- 1. découverte
+
+def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> dict:
+    prefs = prefs_dict(user)
+    if not prefs.get("jobs"):
+        return {"found": 0, "new": 0, "errors": ["Aucun métier ciblé."]}
+    postings, errors = discovery.search_all(prefs, get_settings(), sources)
+    new = 0
+    for p in postings:
+        fp = discovery.fingerprint(p)
+        if db.scalar(select(Offer.id).where(Offer.user_id == user.id, Offer.fingerprint == fp)):
+            continue
+        o = Offer(user_id=user.id, source=p.source, ref=p.ref, url=p.url, title=p.title[:300], company=p.company[:200],
+                  location=p.location[:200], contract=p.contract[:60], remote=p.remote, description=p.description,
+                  published_at=p.published_at[:40], fingerprint=fp)
+        db.add(o)
+        try:
+            with db.begin_nested():
+                db.flush()
+        except IntegrityError:
+            continue
+        new += 1
+        queue.enqueue(db, "match", {"offer_id": o.id}, user.id, dedupe_key=f"match:{o.id}")
+    journal(db, user.id, "discover", f"{len(postings)} offres lues, {new} nouvelles", found=len(postings), new=new, errors=errors)
+    return {"found": len(postings), "new": new, "errors": errors}
+
+
+# ---------------------------------------------------------------- 2. analyse
+
+def prefilter(prefs: dict, o: Offer) -> str:
+    """Critères stricts vérifiés sans IA (économise les appels). Renvoie la raison du rejet, sinon ''."""
+    text = f"{o.title} {o.company} {o.description}".lower()
+    for ex in prefs.get("exclusions") or []:
+        if ex and ex.lower() in f"{o.title} {o.company}".lower():
+            return f"Exclusion : {ex}"
+    contracts = [c.lower() for c in prefs.get("contracts") or []]
+    if contracts and o.contract:
+        oc = o.contract.lower()
+        aliases = {"stage": ("stage", "intern"), "alternance": ("alternance", "apprenti", "work-study"),
+                   "cdi": ("cdi", "permanent", "full"), "cdd": ("cdd", "temporary", "fixed"), "freelance": ("freelance", "contract")}
+        if not any(any(a in oc for a in aliases.get(c, (c,))) for c in contracts):
+            return f"Contrat {o.contract} hors critères"
+    locs = [l.lower() for l in prefs.get("locations") or []]
+    if locs and o.location and "france" not in locs:
+        remote_ok = any(l in ("télétravail", "teletravail", "remote") for l in locs) and (o.remote or "remote" in text)
+        if not remote_ok and not any(l in o.location.lower() for l in locs):
+            return f"Lieu {o.location} hors critères"
+    return ""
+
+
+def _matches_today(db: Session, user_id: int) -> int:
+    since = now() - timedelta(days=1)
+    return db.scalar(select(func.count(Event.id)).where(Event.user_id == user_id, Event.kind == "match",
+                                                         Event.created_at >= since)) or 0
+
+
+def run_match(db: Session, user: User, offer: Offer) -> Application | None:
+    prefs = prefs_dict(user)
+    reason = prefilter(prefs, offer)
+    if reason:
+        offer.score, offer.score_reasons = 0, {"reasons": [], "gaps": [reason], "dealbreaker": reason}
+        return None
+    if _matches_today(db, user.id) >= get_settings().llm_daily_matches:
+        queue.enqueue(db, "match", {"offer_id": offer.id}, user.id, dedupe_key=f"match:{offer.id}:later", delay_s=6 * 3600)
+        return None
+    res = get_brain().match(candidate_dict(user) | {"cv": (user.profile.cv_text if user.profile else "")[:6000]},
+                            prefs, offer_dict(offer))
+    offer.score = max(0, min(100, int(res.get("score", 0))))
+    offer.score_reasons = {k: res.get(k) for k in ("reasons", "gaps", "dealbreaker")}
+    journal(db, user.id, "match", f"{offer.title} · {offer.company} : {offer.score}/100", offer_id=offer.id)
+    if res.get("dealbreaker") or offer.score < (prefs.get("min_score") or 70):
+        return None
+    app = Application(user_id=user.id, offer_id=offer.id, status=AppStatus.matched)
+    db.add(app)
+    db.flush()
+    journal(db, user.id, "status", f"Retenue ({offer.score}/100)", app.id, to="matched")
+    queue.enqueue(db, "prepare", {"application_id": app.id}, user.id, dedupe_key=f"prepare:{app.id}")
+    return app
+
+
+# ---------------------------------------------------------------- 3. préparation
+
+def run_prepare(db: Session, user: User, app: Application) -> None:
+    if app.status != AppStatus.matched:
+        return
+    offer, prof = app.offer, user.profile
+    if not prof or not prof.cv_text:
+        journal(db, user.id, "blocked", "CV manquant : ajoute ton CV pour lancer les candidatures.", app.id)
+        return
+    transition(db, app, AppStatus.preparing)
+    level = sites.level_for(db, user.id, offer.url)
+    app.site_level = level.value
+    if level == SiteLevel.forbidden:
+        transition(db, app, AppStatus.skipped, f"Site interdit dans le registre : {sites.domain_of(offer.url)}")
+        return
+    brain, cand, od = get_brain(), candidate_dict(user), offer_dict(offer)
+    tailored, warnings = documents.guard_cv(brain.tailor_cv(prof.cv_text, od), prof.cv_text)
+    app.cv_warnings = warnings
+    if tailored.get("experiences") or tailored.get("education"):
+        pdf = documents.render_cv(tailored, cand)
+        doc = Document(user_id=user.id, kind="tailored_cv", filename=f"CV_{cand.get('last_name') or 'candidat'}_{offer.company}.pdf"[:250],
+                       content=pdf)
+        db.add(doc)
+        db.flush()
+        app.tailored_cv_id = doc.id
+    # Sinon (CV d'origine illisible pour Claude) : le CV de référence est envoyé tel quel.
+    app.letter_text = brain.write_letter(cand, prof.cv_text, prof.letter_template, od)
+    letter = Document(user_id=user.id, kind="letter", filename=f"Lettre_{cand.get('last_name') or 'candidat'}_{offer.company}.pdf"[:250],
+                      content=documents.render_letter(app.letter_text, cand, od))
+    db.add(letter)
+    db.flush()
+    app.letter_id = letter.id
+    if user.submit_mode == SubmitMode.validate:
+        transition(db, app, AppStatus.awaiting_validation, "Prête : en attente de ta validation")
+    else:
+        transition(db, app, AppStatus.queued, "Prête : en file d'envoi")
+
+
+def validate(db: Session, user: User, app: Application) -> None:
+    transition(db, app, AppStatus.queued, "Validée par l'utilisateur")
+
+
+# ---------------------------------------------------------------- notifications d'état
+
+def notify_needs_user(db: Session, user: User, app: Application) -> None:
+    o = app.offer
+    texts = {"login": f"Connecte-toi sur {sites.domain_of(app.proof.get('url') or o.url)} pour que je puisse postuler chez {o.company}.",
+             "captcha": f"Une vérification anti-robot bloque ta candidature chez {o.company}. Fais-la, je reprends ensuite.",
+             "question": f"Le formulaire {o.company} pose une question à laquelle je n'ai pas de réponse : « {app.needs_user_detail} »."}
+    notify.send(db, user, "needs_user", f"CandiPilot : action requise ({o.company})",
+                texts.get(app.needs_user_reason, app.needs_user_detail or "Intervention requise."),
+                f"{get_settings().public_url}/#/candidatures/{app.id}", app.id,
+                company=o.company, title=o.title, reason=app.needs_user_reason)

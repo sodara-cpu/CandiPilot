@@ -1,52 +1,33 @@
-# Render Blueprint : le site CandiPilot (gratuit). La base PostgreSQL est chez Neon (gratuite, sans expiration).
-# Sur render.com : New > Blueprint > dépôt sodara-cpu/CandiPilot (branche main) ;
-# Render demande alors DATABASE_URL : coller l'adresse de connexion Neon (postgresql://…?sslmode=require).
+# Render Blueprint de CandiPilot v2. autoDeploy désactivé : un déploiement se lance à la main.
 services:
   - type: web
     name: candipilot
     runtime: docker
     plan: free
-    region: frankfurt          # proche de la base Neon (Europe)
+    region: frankfurt
     branch: main
     healthCheckPath: /healthz
-    autoDeploy: true
+    autoDeploy: false
     envVars:
       - key: DATABASE_URL
         sync: false
-      - key: CANDIPILOT_ROBOT
-        value: extension
-      - key: CANDIPILOT_SECURE_COOKIE
-        value: "1"
-      - key: CANDIPILOT_TRUST_PROXY
-        value: "1"
-      # Page de l'extension sur le Chrome Web Store (une fois publiée) : bouton « Ajouter à Chrome ».
-      - key: CANDIPILOT_EXTENSION_URL
-        sync: false
-      # Matching expliqué par Claude (lot 3). Sans clé : note des critères stricts seulement.
       - key: ANTHROPIC_API_KEY
         sync: false
-      - key: CANDIPILOT_LLM_DAILY_OFFERS
-        value: "400"
-      # Offres de France Travail (API officielle « Offres d'emploi v2 », francetravail.io).
+      - key: CANDIPILOT_PUBLIC_URL
+        value: https://candipilot.onrender.com
+      - key: CANDIPILOT_SECURE_COOKIE
+        value: "1"
+      - key: CANDIPILOT_N8N_WEBHOOK_URL
+        sync: false
+      - key: CANDIPILOT_HOOKS_SECRET
+        sync: false
+      - key: CANDIPILOT_INTERNAL_SCHEDULER
+        value: "0"
       - key: FRANCE_TRAVAIL_CLIENT_ID
         sync: false
       - key: FRANCE_TRAVAIL_CLIENT_SECRET
         sync: false
-      # Offres de l'agrégateur Adzuna (developer.adzuna.com).
       - key: ADZUNA_APP_ID
         sync: false
       - key: ADZUNA_APP_KEY
-        sync: false
-      # E-mails « mot de passe oublié » : clé API Brevo (recommandé), sinon SMTP.
-      - key: CANDIPILOT_BREVO_API_KEY
-        sync: false
-      - key: CANDIPILOT_SMTP_HOST
-        value: smtp.gmail.com
-      - key: CANDIPILOT_SMTP_PORT
-        value: "587"
-      - key: CANDIPILOT_SMTP_USER
-        sync: false
-      - key: CANDIPILOT_SMTP_PASSWORD
-        sync: false
-      - key: CANDIPILOT_SMTP_FROM
         sync: false

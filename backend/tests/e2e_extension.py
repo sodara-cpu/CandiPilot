@@ -1,0 +1,128 @@
+"""Test de bout en bout RÉEL : vraie extension dans Chrome, vrai serveur, vrai worker, faux site carrières.
+
+    python tests/e2e_extension.py            (cerveau simulé ; avec ANTHROPIC_API_KEY, c'est Claude qui pilote)
+
+Vérifie : l'offre est retenue, CV + lettre préparés, l'extension ouvre l'offre, clique « Postuler », remplit,
+joint le CV, envoie, la page de confirmation est lue et une capture de preuve est enregistrée.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[2]
+BACK = ROOT / "backend"
+sys.path.insert(0, str(BACK / "tests"))
+from conftest_helpers import cv_pdf  # noqa: E402
+
+SITE, API = 8100, 8765
+received: dict = {}
+
+JOB = """<html><body><h1>Analyste financier</h1><p>Acme recrute un analyste financier (modélisation, Excel).</p>
+<a href="/apply" role="button">Postuler</a></body></html>"""
+FORM = """<html><body><h1>Candidature : Analyste financier</h1>
+<form id="f" method="post" action="/submit" enctype="multipart/form-data">
+<label for="fn">Prénom</label><input id="fn" name="first_name" required>
+<label for="ln">Nom</label><input id="ln" name="last_name" required>
+<label for="em">E-mail</label><input id="em" name="email" type="email" required>
+<label for="cv">CV</label><input id="cv" name="resume" type="file" required>
+<button type="submit">Submit application</button></form></body></html>"""
+THANKS = "<html><body><h1>Thank you for applying to Acme!</h1><p>Your application has been received.</p></body></html>"
+
+
+class Site(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, html: str, code: int = 200):
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(html.encode())
+
+    def do_GET(self):
+        self._send({"/job": JOB, "/apply": FORM, "/merci": THANKS}.get(self.path, "introuvable"))
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        received["raw"] = body
+        self.send_response(303)
+        self.send_header("Location", "/merci")
+        self.end_headers()
+
+
+def main() -> int:
+    tmp = tempfile.mkdtemp()
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp}/e2e.db", "CANDIPILOT_CATALOG_SOURCES": "0",
+           "CANDIPILOT_INTERNAL_SCHEDULER": "0", "CANDIPILOT_WORKER_POLL": "0.5", "PYTHONPATH": str(BACK)}
+    if not env.get("ANTHROPIC_API_KEY"):
+        env["CANDIPILOT_FAKE_LLM"] = "1"
+    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", SITE), Site).serve_forever, daemon=True).start()
+    subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACK, env=env, check=True, capture_output=True)
+    procs = [subprocess.Popen([sys.executable, "-m", "uvicorn", "candipilot.main:app", "--port", str(API)], cwd=BACK, env=env,
+                              stdout=open(f"{tmp}/api.log", "w"), stderr=subprocess.STDOUT),
+             subprocess.Popen([sys.executable, "-m", "candipilot.worker"], cwd=BACK, env=env,
+                              stdout=open(f"{tmp}/worker.log", "w"), stderr=subprocess.STDOUT)]
+    try:
+        c = httpx.Client(base_url=f"http://127.0.0.1:{API}", headers={"X-CandiPilot": "1"}, timeout=30)
+        for _ in range(60):
+            try:
+                if c.get("/healthz").status_code == 200:
+                    break
+            except httpx.HTTPError:
+                time.sleep(0.3)
+        assert c.post("/api/auth/signup", json={"email": "e2e@test.fr", "password": "motdepasse1"}).status_code == 201
+        c.put("/api/profile", json={"first_name": "Camille", "last_name": "Martin", "phone": "0600000000", "city": "Paris"})
+        assert c.post("/api/profile/cv", files={"file": ("CV_Camille.pdf", cv_pdf(), "application/pdf")}).status_code == 200
+        c.put("/api/preferences", json={"jobs": ["analyste financier"], "locations": ["Paris"], "min_score": 70})
+        o = c.post("/api/offers", json={"url": f"http://127.0.0.1:{SITE}/job", "title": "Analyste financier", "company": "Acme",
+                                        "location": "Paris", "description": "Analyste financier, modélisation, Excel"}).json()
+        token = c.post("/api/auth/extension-token").json()["token"]
+        for _ in range(60):
+            apps = c.get("/api/applications").json()
+            if apps and apps[0]["status"] == "queued":
+                break
+            time.sleep(0.5)
+        assert apps and apps[0]["status"] == "queued", apps
+        print("✓ offre retenue et préparée (CV + lettre)")
+
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                f"{tmp}/chrome", executable_path=os.environ.get("CHROME", "/usr/bin/google-chrome"), headless=True,
+                args=[f"--disable-extensions-except={ROOT / 'extension'}", f"--load-extension={ROOT / 'extension'}", "--no-sandbox"])
+            sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
+            sw.evaluate("cfg => chrome.storage.local.set(cfg)", {"api": f"http://127.0.0.1:{API}", "token": token})
+            sw.evaluate("tick()")
+            status = ""
+            for _ in range(120):
+                a = c.get(f"/api/applications/{apps[0]['id']}").json()
+                status = a["status"]
+                if status in ("submitted", "failed", "needs_user", "uncertain", "skipped") and (status != "submitted" or a["proof"].get("screenshot_id")):
+                    break
+                time.sleep(0.5)
+            ctx.close()
+        print("  étapes :", [e["message"] for e in a["events"] if e["kind"] in ("agent_step", "status")])
+        assert status == "submitted", f"statut final {status} : {a.get('error')}"
+        raw = received.get("raw", b"")
+        assert b"Camille" in raw and b"e2e@test.fr" in raw and b'filename="CV_' in raw and b"%PDF" in raw
+        print("✓ formulaire envoyé par l'extension (prénom, e-mail, CV PDF joint)")
+        assert "Thank you" in a["proof"]["confirmation_text"] and a["proof"].get("screenshot_id")
+        print("✓ confirmation lue et capture de preuve enregistrée")
+        return 0
+    finally:
+        for pr in procs:
+            pr.terminate()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

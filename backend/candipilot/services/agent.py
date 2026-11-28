@@ -1,0 +1,211 @@
+"""Agent navigateur : Claude décide, l'extension (les « mains ») exécute.
+
+Protocole :
+  1. GET  /api/agent/next      → l'extension reçoit une candidature à traiter (URL à ouvrir) ;
+  2. POST /api/agent/step      → elle envoie l'instantané de la page, reçoit les actions à exécuter ;
+     … répété jusqu'à « stop » (envoyée, intervention requise, abandon) ;
+  3. POST /api/agent/proof     → capture d'écran de la page de confirmation.
+
+Garde-fous appliqués ICI, quoi que réponde Claude :
+  - CAPTCHA ou champ mot de passe détectés par l'extension → arrêt et notification, sans appel à Claude ;
+  - aucun remplissage de champ mot de passe ;
+  - envoi final seulement si le site est au niveau « auto » dans le registre ; sinon « prefilled »
+    (l'utilisateur clique lui-même) ;
+  - nombre d'étapes plafonné, limite quotidienne d'envois, interrupteur général « pause » ;
+  - « Envoyée » seulement avec une page de confirmation ; sinon « incertaine ».
+"""
+from __future__ import annotations
+
+import re
+from datetime import timedelta
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from ..config import get_settings
+from ..models import AppStatus, Application, Event, SiteLevel, User, now
+from . import pipeline, sites
+from .brain import get_brain
+
+FINAL_SUBMIT = re.compile(r"(envoyer|soumettre|valider)\s+(ma\s+|la\s+)?candidature|^\s*(submit|send)(\s+application)?\s*$|"
+                          r"^\s*(envoyer|soumettre)\s*$", re.I)
+PASSWORD_TYPES = {"password"}
+
+
+def sent_today(db: Session, user_id: int) -> int:
+    since = now() - timedelta(days=1)
+    return db.scalar(select(func.count(Event.id)).where(Event.user_id == user_id, Event.kind == "submit_click",
+                                                         Event.created_at >= since)) or 0
+
+
+def next_job(db: Session, user: User) -> dict | None:
+    """Prochaine candidature pour les mains. Reprend d'abord celles relancées après une intervention."""
+    if user.paused:
+        return None
+    if sent_today(db, user.id) >= (user.daily_limit or get_settings().default_daily_limit):
+        return None
+    app = db.scalar(select(Application).where(Application.user_id == user.id, Application.status == AppStatus.queued)
+                    .order_by(Application.updated_at).limit(1))
+    if not app:
+        return None
+    pipeline.transition(db, app, AppStatus.applying, "Prise en charge par l'extension")
+    url = app.proof.get("resume_url") or app.offer.url
+    return {"application_id": app.id, "url": url, "company": app.offer.company, "title": app.offer.title,
+            "files": {k: v for k, v in (("cv", app.tailored_cv_id or (user.profile.cv_document_id if user.profile else None)),
+                                         ("letter", app.letter_id)) if v}}
+
+
+def _context(user: User, app: Application, level: SiteLevel) -> dict:
+    p = user.profile
+    return {"candidate": pipeline.candidate_dict(user), "answers": (p.answers if p else {}) or {},
+            "offer": {"title": app.offer.title, "company": app.offer.company, "url": app.offer.url},
+            "letter_text": app.letter_text, "files_available": ["cv"] + (["letter"] if app.letter_id else []),
+            "site_level": level.value, "submit_allowed": level == SiteLevel.auto,
+            "previous_steps": app.agent_memory[-8:], "step": app.agent_steps}
+
+
+def _stop(app: Application, status: str, message: str, keep_tab: bool = False) -> dict:
+    return {"actions": [], "stop": True, "status": status, "message": message, "keep_tab": keep_tab}
+
+
+def _need_user(db: Session, user: User, app: Application, reason: str, detail: str, url: str) -> dict:
+    app.needs_user_reason, app.needs_user_detail = reason, detail[:1000]
+    app.proof = {**app.proof, "resume_url": url}
+    pipeline.transition(db, app, AppStatus.needs_user, f"Intervention requise : {reason}", detail=detail[:300])
+    pipeline.notify_needs_user(db, user, app)
+    return _stop(app, "needs_user", {"login": "Connecte-toi dans cet onglet, puis clique « Reprendre ».",
+                                     "captcha": "Fais la vérification dans cet onglet, puis clique « Reprendre ».",
+                                     "question": f"Réponds à la question dans CandiPilot : {detail}"}.get(reason, detail),
+                 keep_tab=reason in ("login", "captcha"))
+
+
+def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
+    if app.status != AppStatus.applying:
+        return _stop(app, app.status.value, "Cette candidature n'est plus en cours.")
+    url = snapshot.get("url") or app.offer.url
+    level = sites.level_for(db, user.id, url)
+    app.agent_steps += 1
+    if level == SiteLevel.forbidden:
+        pipeline.transition(db, app, AppStatus.skipped, f"Site interdit : {sites.domain_of(url)}")
+        return _stop(app, "skipped", "Site interdit dans ton registre.")
+    if app.agent_steps > get_settings().agent_max_steps:
+        app.error = "Trop d'étapes sans aboutir."
+        pipeline.transition(db, app, AppStatus.failed, app.error)
+        return _stop(app, "failed", app.error, keep_tab=True)
+
+    sig = snapshot.get("signals") or {}
+    if sig.get("captcha"):
+        return _need_user(db, user, app, "captcha", "Vérification anti-robot", url)
+
+    elements = {e["id"]: e for e in snapshot.get("elements") or [] if e.get("id")}
+    decision = get_brain().next_actions(_context(user, app, level), _trim(snapshot))
+    state, nxt = decision.get("page_state", "other"), decision.get("next", "continue")
+    app.agent_memory = (app.agent_memory + [{"step": app.agent_steps, "url": url[:200], "state": state, "next": nxt,
+                                             "thought": (decision.get("thought") or "")[:200]}])[-12:]
+    pipeline.journal(db, user.id, "agent_step", decision.get("thought", ""), app.id, state=state, next=nxt, url=url[:300])
+
+    if state == "login_required" or (sig.get("password") and nxt != "done"):
+        return _need_user(db, user, app, "login", f"Connexion requise sur {sites.domain_of(url)}", url)
+    if state == "captcha":
+        return _need_user(db, user, app, "captcha", "Vérification anti-robot", url)
+
+    actions, final_click = [], None
+    for a in decision.get("actions") or []:
+        el = elements.get(a.get("target", ""))
+        if not el:
+            continue
+        if a.get("type") in ("fill", "select") and (el.get("type") in PASSWORD_TYPES):
+            continue                                    # jamais de mot de passe
+        if a.get("type") == "upload" and a.get("file") not in ("cv", "letter"):
+            continue
+        if a.get("type") == "click" and FINAL_SUBMIT.search(el.get("text", "")):
+            final_click = el["id"]                      # un envoi déguisé en clic passe par la règle d'envoi
+            continue
+        actions.append({k: a[k] for k in ("type", "target", "value", "file") if k in a})
+
+    if nxt == "need_user":
+        q = decision.get("question_for_user") or "Information manquante"
+        return {**_need_user(db, user, app, "question", q, url), "actions": actions}
+    if nxt == "give_up":
+        if state == "expired":
+            pipeline.transition(db, app, AppStatus.skipped, "Offre expirée ou pourvue")
+            return _stop(app, "skipped", "Offre expirée.")
+        app.error = decision.get("thought") or "L'agent n'a pas trouvé comment postuler."
+        pipeline.transition(db, app, AppStatus.failed, app.error)
+        return _stop(app, "failed", app.error, keep_tab=True)
+    if nxt == "done":
+        text = (decision.get("confirmation_text") or "").strip()
+        app.proof = {**app.proof, "url": url, "confirmation_text": text[:1000], "at": now().isoformat()}
+        if text:
+            pipeline.transition(db, app, AppStatus.submitted, "Envoyée (confirmation lue)")
+            pipeline.notify.send(db, user, "submitted", f"Candidature envoyée : {app.offer.company}",
+                                 f"{app.offer.title} chez {app.offer.company}. Preuve : « {text[:160]} »",
+                                 f"{get_settings().public_url}/#/candidatures/{app.id}", app.id,
+                                 company=app.offer.company, title=app.offer.title)
+            return {**_stop(app, "submitted", "Envoyée."), "capture_proof": True}
+        pipeline.transition(db, app, AppStatus.uncertain, "Fin sans confirmation lisible")
+        return _stop(app, "uncertain", "Envoi probable, sans preuve claire.", keep_tab=True)
+
+    submit_target = decision.get("submit_target") if nxt == "submit" else final_click
+    if submit_target and submit_target in elements:
+        if level == SiteLevel.auto:
+            pipeline.journal(db, user.id, "submit_click", "Envoi final", app.id, url=url[:300])
+            return {"actions": actions + [{"type": "click", "target": submit_target}], "stop": False,
+                    "status": "applying", "message": "Envoi…"}
+        app.proof = {**app.proof, "resume_url": url}
+        pipeline.transition(db, app, AppStatus.prefilled, f"Pré-remplie : {sites.domain_of(url)} n'autorise pas l'envoi automatique")
+        pipeline.notify.send(db, user, "prefilled", f"À toi de cliquer : {app.offer.company}",
+                             f"Le formulaire {app.offer.title} est rempli. Vérifie et clique « Envoyer » dans l'onglet ouvert.",
+                             f"{get_settings().public_url}/#/candidatures/{app.id}", app.id,
+                             company=app.offer.company, title=app.offer.title)
+        return {"actions": actions, "stop": True, "status": "prefilled", "keep_tab": True, "highlight": submit_target,
+                "message": "Formulaire rempli : vérifie puis clique « Envoyer ». CandiPilot détectera la confirmation."}
+    return {"actions": actions, "stop": False, "status": "applying", "message": decision.get("thought", "")}
+
+
+def watch(db: Session, user: User, app: Application, snapshot: dict) -> dict:
+    """Site « prefill » : l'extension surveille l'onglet après le clic de l'utilisateur, pour lire la confirmation."""
+    if app.status != AppStatus.prefilled:
+        return _stop(app, app.status.value, "")
+    decision = get_brain().next_actions(_context(user, app, SiteLevel.prefill) | {"mode": "watch_confirmation"}, _trim(snapshot))
+    text = (decision.get("confirmation_text") or "").strip()
+    if decision.get("next") == "done" and text:
+        app.proof = {**app.proof, "url": snapshot.get("url", ""), "confirmation_text": text[:1000], "at": now().isoformat()}
+        pipeline.transition(db, app, AppStatus.submitted, "Envoyée par l'utilisateur (confirmation lue)")
+        return {**_stop(app, "submitted", "Envoyée."), "capture_proof": True}
+    return {"actions": [], "stop": False, "status": "prefilled", "wait": True}
+
+
+def _trim(snapshot: dict) -> dict:
+    """Limite la taille de ce qui est envoyé à Claude (coût) et retire les valeurs des champs mot de passe."""
+    els = []
+    for e in (snapshot.get("elements") or [])[:150]:
+        e = dict(e)
+        if e.get("type") in PASSWORD_TYPES:
+            e["value"] = "***" if e.get("value") else ""
+        if isinstance(e.get("options"), list):
+            e["options"] = e["options"][:60]
+        els.append(e)
+    return {"url": snapshot.get("url", ""), "title": snapshot.get("title", ""), "text": (snapshot.get("text") or "")[:5000],
+            "elements": els, "signals": snapshot.get("signals") or {}}
+
+
+def resume(db: Session, user: User, app: Application, answer: str = "") -> None:
+    """Après une intervention de l'utilisateur (connexion faite, CAPTCHA passé, question répondue)."""
+    if app.status == AppStatus.needs_user and app.needs_user_reason == "question" and answer.strip():
+        p = user.profile
+        p.answers = {**(p.answers or {}), app.needs_user_detail: answer.strip()}   # réutilisée ensuite
+    if app.status in (AppStatus.needs_user, AppStatus.prefilled, AppStatus.uncertain, AppStatus.failed):
+        app.needs_user_reason, app.needs_user_detail, app.agent_steps = "", "", 0
+        pipeline.transition(db, app, AppStatus.queued, "Relancée après intervention")
+
+
+def user_confirmed_sent(db: Session, user: User, app: Application) -> None:
+    """Site « prefill » : l'utilisateur déclare avoir cliqué. Sans page de confirmation lue, statut « incertaine »."""
+    if app.status in (AppStatus.prefilled, AppStatus.needs_user):
+        pipeline.transition(db, app, AppStatus.uncertain, "Envoi déclaré par l'utilisateur, à confirmer")
+
+
+def open_for_user(db: Session, user: User) -> list[Application]:
+    return db.scalars(select(Application).where(Application.user_id == user.id, or_(
+        Application.status == AppStatus.needs_user, Application.status == AppStatus.prefilled))).all()

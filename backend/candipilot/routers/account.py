@@ -1,0 +1,185 @@
+"""Compte, profil, documents, critères, réglages."""
+from __future__ import annotations
+
+import re
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..config import get_settings
+from ..db import get_db
+from ..models import Document, Preferences, Profile, SiteLevel, SiteRule, SubmitMode, User
+from ..security import (COOKIE, current_user, drop_session, hash_password, login_limiter, new_session,
+                        verify_password)
+from ..services import documents, sites
+
+router = APIRouter(prefix="/api", tags=["compte"])
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class Credentials(BaseModel):
+    email: str
+    password: str = Field(min_length=8, max_length=200)
+
+
+def _set_cookie(resp: Response, token: str) -> None:
+    resp.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=get_settings().secure_cookie,
+                    max_age=30 * 24 * 3600, path="/")
+
+
+@router.post("/auth/signup", status_code=201)
+def signup(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)):
+    login_limiter.check(request.client.host if request.client else "?")
+    email = body.email.strip().lower()
+    if not EMAIL.match(email):
+        raise HTTPException(422, "Adresse e-mail invalide.")
+    if db.scalar(select(User).where(User.email == email)):
+        raise HTTPException(409, "Un compte existe déjà avec cette adresse.")
+    user = User(email=email, password_hash=hash_password(body.password), daily_limit=get_settings().default_daily_limit)
+    user.profile, user.preferences = Profile(), Preferences()
+    db.add(user)
+    db.flush()
+    _set_cookie(response, new_session(db, user))
+    return {"id": user.id, "email": user.email}
+
+
+@router.post("/auth/login")
+def login(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)):
+    login_limiter.check(f"{request.client.host if request.client else '?'}:{body.email.lower()}")
+    user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
+    if not user or not verify_password(body.password, user.password_hash):
+        raise HTTPException(401, "E-mail ou mot de passe incorrect.")
+    _set_cookie(response, new_session(db, user))
+    return {"id": user.id, "email": user.email}
+
+
+@router.post("/auth/logout")
+def logout(request: Request, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    drop_session(db, request.cookies.get(COOKIE, ""))
+    response.delete_cookie(COOKIE, path="/")
+    return {"ok": True}
+
+
+@router.post("/auth/extension-token")
+def extension_token(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Jeton à coller dans l'extension (affiché une seule fois)."""
+    return {"token": new_session(db, user, kind="extension")}
+
+
+@router.delete("/me")
+def delete_account(response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    db.delete(user)          # cascade : profil, documents, offres, candidatures, journal
+    response.delete_cookie(COOKIE, path="/")
+    return {"ok": True}
+
+
+@router.get("/me")
+def me(user: User = Depends(current_user)):
+    p, pr = user.profile, user.preferences
+    return {"id": user.id, "email": user.email, "submit_mode": user.submit_mode.value, "daily_limit": user.daily_limit,
+            "paused": user.paused, "notify_email": user.notify_email, "telegram_chat_id": user.telegram_chat_id,
+            "profile": {"first_name": p.first_name, "last_name": p.last_name, "phone": p.phone, "city": p.city,
+                        "linkedin_url": p.linkedin_url, "availability": p.availability, "answers": p.answers or {},
+                        "has_cv": bool(p.cv_text), "letter_template": p.letter_template},
+            "preferences": {"jobs": pr.jobs, "locations": pr.locations, "contracts": pr.contracts,
+                            "exclusions": pr.exclusions, "min_score": pr.min_score, "start_date": pr.start_date}}
+
+
+class ProfileIn(BaseModel):
+    first_name: str = ""
+    last_name: str = ""
+    phone: str = ""
+    city: str = ""
+    linkedin_url: str = ""
+    availability: str = ""
+    answers: dict[str, str] = {}
+    letter_template: str = ""
+
+
+@router.put("/profile")
+def put_profile(body: ProfileIn, user: User = Depends(current_user)):
+    for k, v in body.model_dump().items():
+        setattr(user.profile, k, v.strip() if isinstance(v, str) else {q.strip(): a.strip() for q, a in v.items() if q.strip()})
+    return {"ok": True}
+
+
+@router.post("/profile/cv")
+async def upload_cv(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    data = await file.read()
+    try:
+        text = documents.pdf_text(data)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    if len(text) < 200:
+        raise HTTPException(422, "Texte du CV illisible (PDF scanné ?). Exporte ton CV en PDF texte.")
+    doc = Document(user_id=user.id, kind="cv", filename=(file.filename or "CV.pdf")[:250], content=data)
+    db.add(doc)
+    db.flush()
+    user.profile.cv_document_id, user.profile.cv_text = doc.id, text
+    return {"document_id": doc.id, "characters": len(text)}
+
+
+class PrefsIn(BaseModel):
+    jobs: list[str] = []
+    locations: list[str] = []
+    contracts: list[str] = []
+    exclusions: list[str] = []
+    min_score: int = Field(70, ge=0, le=100)
+    start_date: str = ""
+
+
+@router.put("/preferences")
+def put_prefs(body: PrefsIn, user: User = Depends(current_user)):
+    clean = lambda xs: [x.strip() for x in xs if x.strip()][:30]   # noqa: E731
+    p = user.preferences
+    p.jobs, p.locations, p.contracts, p.exclusions = clean(body.jobs), clean(body.locations), [c.lower() for c in clean(body.contracts)], clean(body.exclusions)
+    p.min_score, p.start_date = body.min_score, body.start_date
+    return {"ok": True}
+
+
+class SettingsIn(BaseModel):
+    submit_mode: SubmitMode | None = None
+    daily_limit: int | None = Field(None, ge=1, le=60)
+    paused: bool | None = None
+    notify_email: bool | None = None
+    telegram_chat_id: str | None = None
+
+
+@router.put("/settings")
+def put_settings(body: SettingsIn, user: User = Depends(current_user)):
+    for k, v in body.model_dump(exclude_none=True).items():
+        setattr(user, k, v)
+    return {"ok": True}
+
+
+@router.get("/sites")
+def get_sites(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return sites.registry(db, user.id)
+
+
+class SiteIn(BaseModel):
+    domain: str
+    level: SiteLevel
+
+
+@router.put("/sites")
+def put_site(body: SiteIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    dom = sites.domain_of(body.domain if "://" in body.domain else "https://" + body.domain)
+    if not dom:
+        raise HTTPException(422, "Domaine invalide.")
+    rule = db.scalar(select(SiteRule).where(SiteRule.user_id == user.id, SiteRule.domain == dom))
+    if rule:
+        rule.level = body.level
+    else:
+        db.add(SiteRule(user_id=user.id, domain=dom, level=body.level))
+    return {"domain": dom, "level": body.level.value}
+
+
+@router.get("/documents/{doc_id}")
+def get_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    doc = db.get(Document, doc_id)
+    if not doc or doc.user_id != user.id:
+        raise HTTPException(404, "Document introuvable.")
+    return Response(doc.content, media_type=doc.mime, headers={"Content-Disposition": f'inline; filename="{doc.filename}"'})

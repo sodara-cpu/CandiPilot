@@ -1,0 +1,170 @@
+"""Parcours complet : inscription → CV → critères → découverte → analyse → préparation → agent → envoi avec preuve."""
+from candipilot import worker
+from candipilot.config import get_settings
+from candipilot.db import SessionLocal
+from candipilot.models import Application
+from candipilot.services import discovery
+
+from conftest import cv_pdf
+
+
+def _signup(client, email):
+    r = client.post("/api/auth/signup", json={"email": email, "password": "motdepasse1"})
+    assert r.status_code == 201, r.text
+    client.put("/api/profile", json={"first_name": "Camille", "last_name": "Martin", "phone": "0600000000", "city": "Paris"})
+    r = client.post("/api/profile/cv", files={"file": ("cv.pdf", cv_pdf(), "application/pdf")})
+    assert r.status_code == 200, r.text
+    client.put("/api/preferences", json={"jobs": ["analyste financier"], "locations": ["Paris"], "contracts": [], "min_score": 70})
+    tok = client.post("/api/auth/extension-token").json()["token"]
+    return {"Authorization": f"Bearer {tok}"}
+
+
+def _discover(client, monkeypatch, fake_sources):
+    monkeypatch.setattr(discovery, "catalog", lambda: fake_sources)
+    monkeypatch.setattr(get_settings(), "catalog_sources", True)
+    assert client.post("/api/discover").status_code == 200
+    worker.drain()
+
+
+FORM = {"url": "https://boards.greenhouse.io/acme/jobs/1", "title": "Postuler", "text": "Analyste financier - Acme",
+        "elements": [
+            {"id": "e1", "tag": "input", "type": "text", "label": "Prénom", "required": True},
+            {"id": "e2", "tag": "input", "type": "text", "label": "Nom", "required": True},
+            {"id": "e3", "tag": "input", "type": "email", "label": "E-mail", "required": True},
+            {"id": "e4", "tag": "input", "type": "file", "label": "CV", "required": True},
+            {"id": "e5", "tag": "button", "type": "submit", "text": "Submit application"}],
+        "signals": {}}
+DONE = {"url": "https://boards.greenhouse.io/acme/jobs/1/confirmation", "text": "Thank you for applying to Acme!",
+        "elements": [], "signals": {}}
+
+
+def test_parcours_auto_avec_preuve(client, sent, monkeypatch, fake_sources):
+    ext = _signup(client, "auto@test.fr")
+    _discover(client, monkeypatch, fake_sources)
+
+    offers = client.get("/api/offers").json()
+    assert {o["title"]: o["score"] for o in offers} == {"Analyste financier": 85, "Chef de cuisine": 40}
+    apps = client.get("/api/applications").json()
+    assert len(apps) == 1 and apps[0]["status"] == "queued" and apps[0]["letter_id"]
+
+    job = client.get("/api/agent/next", headers=ext).json()["job"]
+    assert job["url"].endswith("/jobs/1") and "cv" in job["files"] and "letter" in job["files"]
+    # Le CV et la lettre sont téléchargeables par l'extension.
+    assert client.get(f"/api/agent/file/{job['files']['letter']}", headers=ext).content.startswith(b"%PDF")
+
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": FORM}).json()
+    types = [(a["type"], a.get("value") or a.get("file")) for a in r["actions"]]
+    assert ("fill", "Camille") in types and ("fill", "auto@test.fr") in types and ("upload", "cv") in types
+    assert r["actions"][-1] == {"type": "click", "target": "e5"} and not r["stop"]   # site « auto » : envoi autorisé
+
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": DONE}).json()
+    assert r["status"] == "submitted" and r["capture_proof"]
+    a = client.get(f"/api/applications/{job['application_id']}").json()
+    assert a["status"] == "submitted" and "Thank you" in a["proof"]["confirmation_text"]
+    assert any(c["json"]["event"] == "submitted" for c in sent)            # notification via n8n
+    assert client.post("/api/agent/proof", headers=ext, json={"application_id": a["id"], "image": "data:image/png;base64,iVBORw0KGgo="}).status_code == 200
+    assert client.get("/api/agent/next", headers=ext).json()["job"] is None   # rien d'autre en file
+
+
+def _one_job(client, monkeypatch, fake_sources, email):
+    ext = _signup(client, email)
+    _discover(client, monkeypatch, fake_sources)
+    return ext, client.get("/api/agent/next", headers=ext).json()["job"]
+
+
+def test_site_prefill_ne_soumet_pas(client, sent, monkeypatch, fake_sources):
+    ext, job = _one_job(client, monkeypatch, fake_sources, "prefill@test.fr")
+    page = dict(FORM, url="https://www.linkedin.com/jobs/view/123/apply")
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": page}).json()
+    assert r["status"] == "prefilled" and r["stop"] and r["keep_tab"]
+    assert all(a["type"] != "click" for a in r["actions"])                  # aucun clic d'envoi
+    assert any(c["json"]["event"] == "prefilled" for c in sent)
+    # L'utilisateur clique lui-même ; l'extension surveille et lit la confirmation.
+    r = client.post("/api/agent/watch", headers=ext, json={"application_id": job["application_id"], "snapshot": DONE}).json()
+    assert r["status"] == "submitted"
+
+
+def test_captcha_et_connexion_notifient_puis_reprise(client, sent, monkeypatch, fake_sources):
+    ext, job = _one_job(client, monkeypatch, fake_sources, "captcha@test.fr")
+    aid = job["application_id"]
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": aid, "snapshot": dict(FORM, signals={"captcha": True})}).json()
+    assert r["status"] == "needs_user" and r["actions"] == []
+    n = [c["json"] for c in sent if c["json"]["event"] == "needs_user"]
+    assert n and n[-1]["reason"] == "captcha" and n[-1]["email"] == "captcha@test.fr"
+    assert client.post("/api/agent/resume", headers=ext, json={"application_id": aid}).json()["status"] == "queued"
+    job = client.get("/api/agent/next", headers=ext).json()["job"]
+    login = {"url": "https://boards.greenhouse.io/login", "text": "Sign in", "signals": {"password": True},
+             "elements": [{"id": "p", "tag": "input", "type": "password", "label": "Password"}]}
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": login}).json()
+    assert r["status"] == "needs_user" and r["keep_tab"]
+    assert all(a.get("target") != "p" for a in r["actions"])                 # jamais de mot de passe
+
+
+def test_question_sans_reponse_puis_memorisee(client, sent, monkeypatch, fake_sources):
+    ext, job = _one_job(client, monkeypatch, fake_sources, "question@test.fr")
+    aid = job["application_id"]
+    page = dict(FORM, elements=FORM["elements"][:-1] + [
+        {"id": "q1", "tag": "input", "type": "text", "label": "Prétentions salariales", "required": True}, FORM["elements"][-1]])
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": aid, "snapshot": page}).json()
+    assert r["status"] == "needs_user"
+    a = client.get(f"/api/applications/{aid}").json()
+    assert a["needs_user_reason"] == "question" and a["needs_user_detail"] == "Prétentions salariales"
+    client.post(f"/api/applications/{aid}/resume", json={"answer": "45 000 €"})
+    assert client.get("/api/me").json()["profile"]["answers"] == {"Prétentions salariales": "45 000 €"}
+    job = client.get("/api/agent/next", headers=ext).json()["job"]
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": page}).json()
+    assert {"type": "fill", "target": "q1", "value": "45 000 €"} in r["actions"]
+
+
+def test_mode_validation_et_limite_quotidienne(client, sent, monkeypatch, fake_sources):
+    ext = _signup(client, "valide@test.fr")
+    client.put("/api/settings", json={"submit_mode": "validate", "daily_limit": 1})
+    _discover(client, monkeypatch, fake_sources)
+    app = client.get("/api/applications").json()[0]
+    assert app["status"] == "awaiting_validation"
+    assert client.get("/api/agent/next", headers=ext).json()["job"] is None
+    client.post(f"/api/applications/{app['id']}/validate")
+    job = client.get("/api/agent/next", headers=ext).json()["job"]
+    client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": FORM})
+    # Une offre ajoutée à la main : limite quotidienne (1 envoi) déjà atteinte, elle attend.
+    client.post("/api/offers", json={"url": "https://jobs.lever.co/beta/9", "title": "Analyste financier junior", "company": "Beta", "location": "Paris"})
+    worker.drain()
+    new = [a for a in client.get("/api/applications").json() if a["offer"]["company"] == "Beta"][0]
+    client.post(f"/api/applications/{new['id']}/validate")
+    assert client.get("/api/agent/next", headers=ext).json()["job"] is None
+
+
+def test_site_interdit_et_isolation_des_comptes(client, sent, monkeypatch, fake_sources):
+    ext, job = _one_job(client, monkeypatch, fake_sources, "interdit@test.fr")
+    client.put("/api/sites", json={"domain": "boards.greenhouse.io", "level": "forbidden"})
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": FORM}).json()
+    assert r["status"] == "skipped"
+    # Un autre compte ne voit ni ne pilote cette candidature.
+    client.cookies.clear()
+    ext2 = _signup(client, "autre@test.fr")
+    assert client.get(f"/api/applications/{job['application_id']}").status_code == 404
+    assert client.post("/api/agent/step", headers=ext2, json={"application_id": job["application_id"], "snapshot": FORM}).status_code == 404
+
+
+def test_securite_de_base(client):
+    assert client.get("/api/me").status_code == 401
+    client.post("/api/auth/signup", json={"email": "sec@test.fr", "password": "motdepasse1"})
+    r = client.put("/api/profile", json={"first_name": "X"}, headers={"X-CandiPilot": ""})
+    assert r.status_code == 403                                               # anti-CSRF
+    assert client.post("/api/hooks/discover-all").status_code == 401           # n8n : secret requis
+    assert client.post("/api/hooks/discover-all", headers={"X-CandiPilot-Secret": "s3cret"}).status_code == 200
+    with SessionLocal() as db:
+        assert db.query(Application).count() >= 0
+
+
+def test_mode_releve_n8n(client, sent, monkeypatch, fake_sources):
+    """n8n sur le Mac : il vient chercher les notifications, rien n'est poussé vers Internet."""
+    monkeypatch.setattr(get_settings(), "n8n_pull", True)
+    ext, job = _one_job(client, monkeypatch, fake_sources, "releve@test.fr")
+    client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": dict(FORM, signals={"captcha": True})})
+    h = {"X-CandiPilot-Secret": "s3cret"}
+    pending = [n for n in client.get("/api/hooks/notifications", headers=h).json() if n["email"] == "releve@test.fr"]
+    assert len(pending) == 1 and pending[0]["event"] == "needs_user" and pending[0]["reason"] == "captcha"
+    assert not [c for c in sent if c["json"].get("email") == "releve@test.fr"]      # rien poussé
+    assert client.post("/api/hooks/notifications/ack", headers=h, json={"ids": [pending[0]["id"]]}).json() == {"acknowledged": 1}
+    assert not [n for n in client.get("/api/hooks/notifications", headers=h).json() if n["email"] == "releve@test.fr"]

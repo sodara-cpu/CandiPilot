@@ -1,23 +1,20 @@
 <!doctype html>
-<html lang="fr">
-<head><meta charset="utf-8"><title>CandiPilot</title><link rel="stylesheet" href="popup.css"></head>
-<body>
-  <header><span class="logo">▲</span><b>CandiPilot</b><span id="ver"></span></header>
-  <section id="link"></section>
-  <section>
-    <h2>Mes sites</h2>
-    <ul id="sites"><li class="muted">Pas encore vérifié.</li></ul>
-    <button id="check">Vérifier mes connexions</button>
-  </section>
-  <section>
-    <h2>Cette page</h2>
-    <p class="muted">Remplit le formulaire de candidature ouvert avec ton profil, ton CV et ta lettre. Rien n'est envoyé : tu vérifies et tu cliques toi-même.</p>
-    <button id="fill" class="primary">Remplir ce formulaire</button>
-    <button id="grantAll" hidden>Autoriser les sites carrières</button>
-    <p id="grantInfo" class="muted" hidden>Pour postuler sur le site des entreprises (Workday, sites carrières…), CandiPilot doit pouvoir remplir leurs formulaires. Rien n'est jamais envoyé sans ton clic.</p>
-    <div id="fillResult"></div>
-  </section>
-  <footer id="foot"></footer>
-  <script src="popup.js" type="module"></script>
-</body>
-</html>
+<meta charset="utf-8">
+<style>
+  body { font: 13px system-ui, sans-serif; width: 300px; margin: 14px; color: #151B30; }
+  h1 { font-size: 15px; margin: 0 0 10px; color: #685CFF; }
+  label { display: block; margin: 8px 0 3px; font-weight: 600; }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #D5D8E3; border-radius: 8px; }
+  button { margin-top: 10px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: #685CFF; color: #fff; font-weight: 600; cursor: pointer; }
+  button.ghost { background: #F7F8FC; color: #151B30; border: 1px solid #D5D8E3; }
+  #state { margin-top: 10px; color: #5B6275; }
+</style>
+<h1>CandiPilot</h1>
+<label for="api">Adresse de CandiPilot</label>
+<input id="api" placeholder="https://candipilot.onrender.com">
+<label for="token">Jeton d'extension (Réglages → Extension)</label>
+<input id="token" type="text" placeholder="colle ton jeton ici">
+<button id="save">Enregistrer et lancer</button>
+<button id="pause" class="ghost">Mettre en pause</button>
+<div id="state"></div>
+<script src="popup.js"></script>

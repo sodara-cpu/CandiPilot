@@ -1,0 +1,65 @@
+{
+ "name": "CandiPilot - Découverte planifiée",
+ "nodes": [
+  {
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "hours",
+       "hoursInterval": 6
+      }
+     ]
+    }
+   },
+   "name": "Toutes les 6 h",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    0,
+    0
+   ],
+   "id": "a1"
+  },
+  {
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $env.CANDIPILOT_URL }}/api/hooks/discover-all",
+    "sendHeaders": true,
+    "headerParameters": {
+     "parameters": [
+      {
+       "name": "X-CandiPilot-Secret",
+       "value": "={{ $env.CANDIPILOT_HOOKS_SECRET }}"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "name": "Lancer la découverte",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    260,
+    0
+   ],
+   "id": "a2"
+  }
+ ],
+ "connections": {
+  "Toutes les 6 h": {
+   "main": [
+    [
+     {
+      "node": "Lancer la découverte",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}
