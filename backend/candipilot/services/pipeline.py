@@ -99,6 +99,30 @@ def search_terms(jobs: list[str]) -> list[str]:
     return _terms_cache[key]
 
 
+BRAIN_ISSUE_TEXT = {
+    "credit": "Le compte Claude qui analyse les offres n'a plus de crédit.",
+    "key": "La clé Claude qui analyse les offres est refusée.",
+    "model": "Le modèle Claude configuré n'est pas disponible.",
+}
+
+
+def flag_brain_issue(db: Session, user_id: int, cause: str) -> None:
+    """Un seul message par heure dans le journal, lu par le tableau de bord."""
+    since = now() - timedelta(hours=1)
+    if not db.scalar(select(Event.id).where(Event.user_id == user_id, Event.kind == "brain_issue", Event.created_at >= since)):
+        journal(db, user_id, "brain_issue", BRAIN_ISSUE_TEXT.get(cause, "Claude est indisponible."), cause=cause)
+
+
+def brain_issue(db: Session, user_id: int) -> str:
+    """Message à afficher si Claude a refusé une analyse récemment et qu'aucune n'a réussi depuis."""
+    last = db.scalar(select(Event).where(Event.user_id == user_id, Event.kind == "brain_issue",
+                                         Event.created_at >= now() - timedelta(hours=2)).order_by(Event.id.desc()).limit(1))
+    if not last:
+        return ""
+    ok_after = db.scalar(select(Event.id).where(Event.user_id == user_id, Event.kind == "match", Event.id > last.id).limit(1))
+    return "" if ok_after else last.message
+
+
 def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> dict:
     prefs = prefs_dict(user)
     if not prefs.get("jobs"):
@@ -122,6 +146,9 @@ def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> 
             continue
         new += 1
         queue.enqueue(db, "match", {"offer_id": o.id}, user.id, dedupe_key=f"match:{o.id}")
+    # Offres déjà trouvées mais jamais analysées (Claude indisponible, tâche échouée) : on les reprend.
+    for oid in db.scalars(select(Offer.id).where(Offer.user_id == user.id, Offer.score.is_(None)).limit(MAX_NEW_PER_RUN)).all():
+        queue.enqueue(db, "match", {"offer_id": oid}, user.id, dedupe_key=f"match:{oid}")
     journal(db, user.id, "discover", f"{len(postings)} offres lues, {new} nouvelles", found=len(postings), new=new, errors=errors)
     return {"found": len(postings), "new": new, "errors": errors}
 

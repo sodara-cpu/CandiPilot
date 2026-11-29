@@ -199,3 +199,32 @@ def test_filtre_titres_bilingue():
     assert keep("Sales & Trading Intern")
     assert not keep("Senior Software Engineer")
     assert not keep("Chef de cuisine")
+
+
+def test_claude_sans_credit_reporte_et_informe(client, monkeypatch, fake_sources):
+    """Crédit épuisé : les analyses attendent sans s'épuiser, le tableau de bord l'explique, puis tout reprend."""
+    from candipilot import worker
+    from candipilot.services import brain
+
+    _signup(client, "credit@test.fr")
+
+    class Broke(brain.FakeBrain):
+        def match(self, *a, **k):
+            raise brain.BrainUnavailable("credit", "credit balance is too low")
+    brain.set_brain(Broke())
+    try:
+        _discover(client, monkeypatch, fake_sources)
+        d = client.get("/api/dashboard").json()
+        assert d["unscored"] == 1 and "crédit" in d["brain_issue"]
+    finally:
+        brain.set_brain(None)
+    from candipilot.db import SessionLocal
+    from candipilot.models import Task
+    with SessionLocal() as db:  # la tâche reportée repart maintenant (crédit rechargé)
+        for t in db.query(Task).filter(Task.kind == "match", Task.status == "queued"):
+            t.run_after = t.created_at
+            assert t.attempts == 0
+        db.commit()
+    worker.drain(20)
+    d = client.get("/api/dashboard").json()
+    assert d["unscored"] == 0 and d["brain_issue"] == ""

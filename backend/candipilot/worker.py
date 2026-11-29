@@ -16,6 +16,9 @@ from .config import get_settings
 from .db import SessionLocal
 from .models import Application, Event, Offer, Task, User, now
 from .services import pipeline, queue
+from .services.brain import BrainUnavailable
+
+BRAIN_RETRY_MIN = 10
 
 log = logging.getLogger("candipilot.worker")
 _running = True
@@ -48,6 +51,16 @@ def run_once(db) -> bool:
         handle(db, t)
         db.commit()
         queue.finish(db, t)
+    except BrainUnavailable as e:
+        # Claude refuse tout (crédit, clé) : la tâche attend, sans consommer ses essais, et l'utilisateur est informé.
+        db.rollback()
+        log.warning("Claude indisponible (%s) : tâche %s %s reportée", e.cause, t.id, t.kind)
+        t = db.get(Task, t.id)
+        t.status, t.attempts, t.error = "queued", max(0, t.attempts - 1), str(e)
+        t.run_after = now() + timedelta(minutes=BRAIN_RETRY_MIN)
+        if t.user_id:
+            pipeline.flag_brain_issue(db, t.user_id, e.cause)
+        db.commit()
     except Exception as e:  # noqa: BLE001
         db.rollback()
         log.exception("tâche %s %s", t.id, t.kind)

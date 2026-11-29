@@ -20,6 +20,14 @@ from ..config import Settings, get_settings
 log = logging.getLogger("candipilot.brain")
 
 
+class BrainUnavailable(RuntimeError):
+    """Claude refuse toutes les requêtes (crédit épuisé, clé invalide, modèle inconnu) : inutile de réessayer tout de suite."""
+
+    def __init__(self, cause: str, detail: str = ""):
+        self.cause = cause  # "credit" | "key" | "model"
+        super().__init__(f"{cause}: {detail}"[:300])
+
+
 class Brain(Protocol):
     def search_terms(self, jobs: list[str]) -> list[str]: ...
     def match(self, candidate: dict, prefs: dict, offer: dict) -> dict: ...
@@ -161,11 +169,21 @@ class ClaudeBrain:
         self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
     def _call(self, model: str, system: str, tool: dict, content: Any, max_tokens: int = 2000) -> dict:
-        msg = self.client.messages.create(
-            model=model, max_tokens=max_tokens, system=system, tools=[tool],
-            tool_choice={"type": "tool", "name": tool["name"]},
-            messages=[{"role": "user", "content": content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)}],
-        )
+        import anthropic
+        try:
+            msg = self.client.messages.create(
+                model=model, max_tokens=max_tokens, system=system, tools=[tool],
+                tool_choice={"type": "tool", "name": tool["name"]},
+                messages=[{"role": "user", "content": content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)}],
+            )
+        except anthropic.BadRequestError as e:
+            if "credit balance" in str(e).lower():
+                raise BrainUnavailable("credit", str(e)) from e
+            raise
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as e:
+            raise BrainUnavailable("key", str(e)) from e
+        except anthropic.NotFoundError as e:
+            raise BrainUnavailable("model", f"{model}: {e}") from e
         for block in msg.content:
             if getattr(block, "type", "") == "tool_use":
                 return dict(block.input)

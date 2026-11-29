@@ -556,6 +556,8 @@ function viewHome() {
     : isNew ? "Ta recherche est prête. Il ne reste qu'à lancer la première recherche d'offres."
     : "Tout avance sans toi. Tu seras prévenu par e-mail si un site te demande quelque chose.";
   const notices = [];
+  if (S.dash.brain_issue) notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon("alert")}</span><div><b>L'analyse des offres est en pause</b><p class="muted">${esc(S.dash.brain_issue)} ${S.dash.unscored ? `${plural(S.dash.unscored, "offre trouvée attend", "offres trouvées attendent")} et ` : "Les offres "}seront analysées automatiquement dès que le service répond de nouveau.</p></div></div>`);
+  else if (S.dash.unscored) notices.push(`<div class="notice info"><span class="tile blue" aria-hidden="true">${icon("search")}</span><div><b>Analyse en cours</b><p class="muted">${plural(S.dash.unscored, "offre trouvée est", "offres trouvées sont")} en cours d'analyse. Les plus pertinentes apparaîtront ici.</p></div></div>`);
   if (!store.get(consentKey())) notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon("sliders")}</span><div><b>Confirme ce que CandiPilot peut faire en ton nom</b><p class="muted">Mode d'envoi et limite par jour, à vérifier une fois.</p>
     <div class="row"><a class="btn secondary" href="#/reglages/autorisations">Vérifier mes autorisations</a></div></div></div>`);
   if (!hasExtension() && !isTouch()) notices.push(`<div class="notice info"><span class="tile blue" aria-hidden="true">${icon("plug")}</span><div><b>L'extension n'est pas détectée dans ce navigateur</b>
