@@ -993,7 +993,8 @@ async function viewOffers() {
   if (!LABEL[UI.offerGroup]) UI.offerGroup = "good";
   const count = (g) => (counts[g] ?? 0).toLocaleString("fr-FR");
   $app.querySelector("main").innerHTML = `<header class="page-head"><div><h1>Offres</h1><p>Chaque offre trouvée est analysée face à ton profil : celles qui atteignent ton exigence sont retenues et deviennent des dossiers de candidature.</p></div>
-      <button class="btn" data-discover ${S.dash.search_running ? "disabled" : ""}>${icon("search")}${S.dash.search_running ? "Recherche en cours…" : "Chercher de nouvelles offres"}</button></header>
+      ${S.dash.search_running && S.dash.brain_issue ? `<span class="status you" title="${esc(S.dash.brain_issue)}">Recherche en attente du service</span>`
+        : `<button class="btn" data-discover ${S.dash.search_running ? "disabled" : ""}>${icon("search")}${S.dash.search_running ? "Recherche en cours…" : "Chercher de nouvelles offres"}</button>`}</header>
     <div class="dash"><div class="dash-main">
     ${counts.all || UI.offerQuery ? `<div class="toolbar" role="search"><div class="with-icon">${icon("search")}<label class="sr-only" for="oq">Rechercher une offre</label><input id="oq" type="search" placeholder="Entreprise, poste, ville" value="${esc(UI.offerQuery)}"></div>
         <label class="sr-only" for="osort">Trier</label><select id="osort"><option value="score" ${UI.offerSort === "score" ? "selected" : ""}>Plus pertinentes</option><option value="recent" ${UI.offerSort === "recent" ? "selected" : ""}>Plus récentes</option></select></div>
@@ -1017,7 +1018,10 @@ async function viewOffers() {
   const row = (o) => {
     const a = appBy[o.id], r = o.score_reasons || {}, why = r.dealbreaker || (r.gaps || [])[0] || "";
     const state = a ? statusTag(a) : `<span class="status ${o.score === null ? "run" : (o.score ?? 0) >= min ? "run" : "off"}">${o.score === null ? "En analyse" : (o.score ?? 0) >= min ? "Offre retenue" : "Écartée"}</span>`;
-    return `<li><details class="offer panel"><summary class="item"><span class="item-main"><b>${esc(o.company)}</b><span>${esc(o.title)}${o.location ? `, ${esc(o.location)}` : ""}</span>
+    const sentOrGone = a && ["submitted", "applying", "skipped", "failed"].includes(a.status);
+    const box = sentOrGone ? `<span class="pick" aria-hidden="true"></span>`
+      : `<label class="pick"><input type="checkbox" data-pick="${o.id}" ${picked.has(o.id) ? "checked" : ""}><span class="sr-only">Choisir ${esc(o.company)}, ${esc(o.title)}</span></label>`;
+    return `<li class="pickable">${box}<details class="offer panel"><summary class="item"><span class="item-main"><b>${esc(o.company)}</b><span>${esc(o.title)}${o.location ? `, ${esc(o.location)}` : ""}</span>
         <span class="offer-meta"><span>${esc(SOURCE[o.source] || "Site carrières de l'entreprise")}</span><span>trouvée ${when(o.created_at)}</span></span></span>
         ${fitTag(o.score)}<span class="item-end">${state}</span></summary>
       <div class="offer-body">
@@ -1029,6 +1033,30 @@ async function viewOffers() {
   };
   const fmt = (n) => n.toLocaleString("fr-FR");
   const PAGE = 30;
+  const picked = UI.picked || (UI.picked = new Map());      // offres cochées, gardées d'une page et d'un filtre à l'autre
+  const pickBar = () => {
+    let bar = document.getElementById("pickbar");
+    if (!picked.size) { bar?.remove(); return; }
+    if (!bar) { bar = document.createElement("div"); bar.id = "pickbar"; bar.className = "pickbar glass"; bar.setAttribute("role", "region"); bar.setAttribute("aria-label", "Offres sélectionnées"); $app.querySelector("main").append(bar); }
+    const n = picked.size, below = [...picked.values()].filter((o) => o.below).length;
+    bar.innerHTML = `<span><b>${plural(n, "offre sélectionnée", "offres sélectionnées")}</b>${below ? `<span class="caption"> dont ${below} sous ton exigence</span>` : ""}</span>
+      <span class="row"><button class="btn text" type="button" data-unpick>Tout désélectionner</button><button class="btn" type="button" data-apply>${icon("send")}Postuler à ${n > 1 ? `ces ${n} offres` : "cette offre"}</button></span>`;
+    bar.querySelector("[data-unpick]").addEventListener("click", () => { picked.clear(); draw(); });
+    bar.querySelector("[data-apply]").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      if (!(await confirmDialog({ title: `Postuler à ${plural(n, "offre", "offres")} ?`,
+        body: `Les dossiers déjà prêts partent tout de suite ; pour les autres, CandiPilot prépare d'abord le CV et la lettre, puis l'extension les dépose, ${S.me.daily_limit} par jour au plus.${below ? ` ${below > 1 ? `${below} offres sont sous ton niveau d'exigence : tu les choisis quand même.` : "Une offre est sous ton niveau d'exigence : tu la choisis quand même."}` : ""}${S.me.extension?.connected ? "" : " L'extension n'est pas connectée en ce moment : les envois partiront dès que Chrome sera ouvert avec l'extension reliée."}`,
+        confirm: "Postuler" }))) return;
+      busy(btn, async () => {
+        try {
+          const r = await api("/api/offers/apply", { method: "POST", body: { offer_ids: [...picked.keys()] } });
+          picked.clear(); S.me.paused = false;
+          toast([r.launched && `${plural(r.launched, "candidature lancée", "candidatures lancées")}`, r.preparing && `${plural(r.preparing, "dossier en préparation", "dossiers en préparation")}`, r.already && `${r.already} déjà en cours`].filter(Boolean).join(", ") + ".");
+          viewOffers();
+        } catch (x) { toast(x.message, "error"); }
+      });
+    });
+  };
   // Ascenseur : haut, bas, repères (niveaux de pertinence ou périodes) et une piste cliquable qui saute n'importe où.
   const lift = () => {
     const box = document.getElementById("lift"); if (!box) return;
@@ -1062,6 +1090,21 @@ async function viewOffers() {
     document.getElementById("oprev").innerHTML = start > 0 ? `<button class="btn secondary" type="button" data-step="-1">${fmt(PAGE)} précédentes</button>${here ? `<span class="caption">${esc(here.label)}</span>` : ""}` : "";
     document.getElementById("omore").innerHTML = start + offers.length < total ? `<button class="btn secondary" type="button" data-step="1">${fmt(Math.min(PAGE, total - start - offers.length))} suivantes <span class="caption">(${fmt(total - start - offers.length)} restantes)</span></button>` : "";
     $app.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => busy(b, () => go(start + PAGE * +b.dataset.step))));
+    const setPick = (c) => {
+      const o = offers.find((x) => x.id === +c.dataset.pick);
+      if (c.checked) picked.set(o.id, { below: !appBy[o.id] && (o.score === null || o.score < min) }); else picked.delete(o.id);
+    };
+    $app.querySelectorAll("[data-pick]").forEach((c) => c.addEventListener("change", () => { setPick(c); pickBar(); pageAll(); }));
+    const pageAll = () => {
+      const all = $app.querySelector("#pickall"), boxes = [...$app.querySelectorAll("[data-pick]")];
+      if (!all) return; all.checked = boxes.length > 0 && boxes.every((c) => c.checked); all.indeterminate = !all.checked && boxes.some((c) => c.checked);
+    };
+    const head = document.getElementById("ocount");
+    if (!document.getElementById("pickall") && head) head.insertAdjacentHTML("afterend", `<label class="pickall"><input type="checkbox" id="pickall"> Tout sélectionner sur cette page</label>`);
+    const all = document.getElementById("pickall");
+    if (all && !all.dataset.bound) { all.dataset.bound = "1"; all.addEventListener("change", () => {
+      $app.querySelectorAll("[data-pick]").forEach((c) => { c.checked = all.checked; setPick(c); }); pickBar(); }); }
+    pageAll(); pickBar();
     lift();
   };
   let seq = 0;

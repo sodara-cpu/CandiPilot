@@ -678,3 +678,32 @@ def test_offres_par_pages(client, sent, fake_sources):
     m = client.get("/api/offers/page?group=all&limit=30").json()["marks"]
     assert [x["label"] for x in m] == ["Très pertinente", "Peu pertinente", "En analyse"] and [x["offset"] for x in m] == [0, 50, 200]
     assert sum(x["count"] for x in m) == 250
+
+
+def test_selection_multiple_postuler(client, sent, fake_sources):
+    """Plusieurs offres cochées : prêtes → parties ; sans dossier (même écartées) → préparées puis envoyées sans second signal."""
+    from candipilot.db import SessionLocal
+    from candipilot.models import Application, AppStatus, Offer, Task, User
+    from candipilot.services import pipeline
+    assert client.post("/api/auth/signup", json={"email": "multi@test.fr", "password": "motdepasse1"}).status_code == 201
+    client.put("/api/settings", json={"submit_mode": "validate", "paused": True})
+    with SessionLocal() as db:
+        uid = db.query(User).filter(User.email == "multi@test.fr").one().id
+        ids = []
+        for i, sc in enumerate((90, 40, None)):
+            o = Offer(user_id=uid, source="manual", url=f"https://m.fr/{i}", title=f"Analyste {i}", company="Acme", fingerprint=f"m{i}", score=sc)
+            db.add(o); db.flush(); ids.append(o.id)
+        db.add(Application(user_id=uid, offer_id=ids[0], status=AppStatus.awaiting_validation))
+        db.commit()
+    r = client.post("/api/offers/apply", json={"offer_ids": ids}).json()
+    assert r == {"launched": 1, "preparing": 2, "already": 0}
+    assert client.get("/api/me").json()["paused"] is False
+    with SessionLocal() as db:
+        apps = {a.offer_id: a for a in db.query(Application).filter(Application.user_id == uid)}
+        assert apps[ids[0]].status == AppStatus.queued and apps[ids[1]].status == AppStatus.matched
+        assert db.query(Task).filter(Task.user_id == uid, Task.kind == "prepare").count() == 2
+        # Après préparation, l'offre choisie part sans attendre un second signal (mode « je donne le signal »)
+        user = db.get(User, uid)
+        user.profile.cv_text = "Analyste financier, Excel"
+        pipeline.run_prepare(db, user, apps[ids[1]])
+        assert apps[ids[1]].status == AppStatus.queued

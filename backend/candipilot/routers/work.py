@@ -51,6 +51,18 @@ def launch(body: LaunchIn, db: Session = Depends(get_db, scope="function"), user
     return {"launched": pipeline.launch(db, user, body.ids)}
 
 
+class ApplyIn(BaseModel):
+    offer_ids: list[int]
+
+
+@router.post("/offers/apply")
+def apply_offers(body: ApplyIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Sélection multiple : postuler aux offres choisies."""
+    if len(body.offer_ids) > 200:
+        raise HTTPException(422, "Sélectionne 200 offres au plus à la fois.")
+    return pipeline.apply_to_offers(db, user, body.offer_ids)
+
+
 @router.post("/reset")
 def reset(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     """Repartir de zéro : efface les offres et les candidatures non envoyées, puis relance la recherche.

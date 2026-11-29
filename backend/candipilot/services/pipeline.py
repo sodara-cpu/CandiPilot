@@ -301,7 +301,7 @@ def run_prepare(db: Session, user: User, app: Application) -> None:
     db.add(letter)
     db.flush()
     app.letter_id = letter.id
-    if user.submit_mode == SubmitMode.validate:
+    if user.submit_mode == SubmitMode.validate and not (app.proof or {}).get("chosen"):
         transition(db, app, AppStatus.awaiting_validation, "Prête : en attente de ta validation")
     else:
         transition(db, app, AppStatus.queued, "Prête : en file d'envoi")
@@ -310,6 +310,33 @@ def run_prepare(db: Session, user: User, app: Application) -> None:
 def validate(db: Session, user: User, app: Application) -> None:
     transition(db, app, AppStatus.queued, "Lancée par ton signal")
     user.paused = False
+
+
+def apply_to_offers(db: Session, user: User, offer_ids: list[int]) -> dict:
+    """Postuler à des offres choisies par l'utilisateur (sélection multiple). Le choix vaut signal :
+    dossier prêt → part ; sans candidature → dossier préparé puis envoyé, même sous le seuil d'exigence."""
+    out = {"launched": 0, "preparing": 0, "already": 0}
+    offers = db.scalars(select(Offer).where(Offer.user_id == user.id, Offer.id.in_(offer_ids or [0]))).all()
+    for offer in offers:
+        app = db.scalar(select(Application).where(Application.offer_id == offer.id))
+        if app is None:
+            app = Application(user_id=user.id, offer_id=offer.id, status=AppStatus.matched, proof={"chosen": True})
+            db.add(app)
+            db.flush()
+            journal(db, user.id, "status", "Choisie par toi : dossier en préparation", app.id, to="matched")
+            queue.enqueue(db, "prepare", {"application_id": app.id}, user.id, dedupe_key=f"prepare:{app.id}")
+            out["preparing"] += 1
+        elif app.status == AppStatus.awaiting_validation:
+            transition(db, app, AppStatus.queued, "Lancée par ton signal")
+            out["launched"] += 1
+        elif app.status in (AppStatus.matched, AppStatus.preparing):
+            app.proof = {**(app.proof or {}), "chosen": True}
+            out["preparing"] += 1
+        else:
+            out["already"] += 1
+    if out["launched"] or out["preparing"]:
+        user.paused = False
+    return out
 
 
 def hold_queued(db: Session, user: User) -> int:

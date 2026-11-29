@@ -841,3 +841,15 @@ details.offer[open] > summary { border-bottom: 1px solid var(--line); }
 .suggest li small { color: var(--ink-3); font: var(--t-caption); }
 .suggest li:hover, .suggest li[aria-selected="true"] { background: var(--action-soft); color: var(--action); }
 input[type=date] { min-height: var(--touch); }
+
+/* sélection multiple d'offres */
+li.pickable { position: relative; }
+li.pickable > .pick { position: absolute; left: 10px; top: 18px; z-index: 2; width: 28px; height: 28px; display: grid; place-items: center; cursor: pointer; }
+li.pickable > .pick input { width: 18px; height: 18px; margin: 0; accent-color: var(--action); cursor: pointer; }
+li.pickable > details > summary.item { padding-left: 46px; }
+.pickall { display: inline-flex; align-items: center; gap: 8px; font: var(--t-caption); color: var(--ink-2); cursor: pointer; margin-left: var(--s4); }
+.pickall input { width: 16px; height: 16px; accent-color: var(--action); }
+.result-count { display: inline-block; }
+.pickbar { position: sticky; bottom: 16px; z-index: 25; margin-top: var(--s4); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s3);
+  padding: var(--s3) var(--s4); border-radius: var(--r3); box-shadow: var(--e2); background: var(--glass-strong); }
+@media (max-width: 900px) { .pickbar { bottom: 84px; } }
