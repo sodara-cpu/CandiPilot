@@ -1,7 +1,9 @@
 // CandiPilot : script injecté dans la page. AUCUNE logique de décision : il décrit la page et exécute les actions.
 (() => {
   if (window.__candipilot) return;
-  const SEL = 'input:not([type=hidden]), textarea, select, button, [role=button], a[href][role=button], input[type=submit]';
+  const SEL = 'input:not([type=hidden]), textarea, select, button, [role=button], a[href], input[type=submit]';
+  // Liens retenus : ceux qui font avancer une candidature (souvent des <a> stylés en boutons).
+  const USEFUL_LINK = /postul|candidat|apply|application|commencer|continuer|continue|suivant|next|connexion|se connecter|sign ?in|log ?in|cr[ée]er (un|mon) compte|register|accept|j'accepte/i;
 
   // Parcourt aussi les « shadow DOM » ouverts (Workday, Phenom…).
   function deepAll(root, sel, out = []) {
@@ -30,11 +32,12 @@
     const elements = [];
     for (const e of deepAll(document, SEL)) {
       if (!visible(e) || e.disabled) continue;
+      if (e.tagName === 'A' && e.getAttribute('role') !== 'button' && !USEFUL_LINK.test(clean(e.innerText || e.getAttribute('aria-label') || ''))) continue;
       if (!e.dataset.cpId) e.dataset.cpId = 'e' + (++counter);
       const tag = e.tagName.toLowerCase(), type = (e.getAttribute('type') || '').toLowerCase();
       const item = { id: e.dataset.cpId, tag, type, label: clean(labelOf(e)), name: e.name || '', placeholder: e.placeholder || '',
                      required: !!(e.required || e.getAttribute('aria-required') === 'true') };
-      if (tag === 'button' || type === 'submit' || e.getAttribute('role') === 'button') item.text = clean(e.innerText || e.value);
+      if (tag === 'button' || tag === 'a' || type === 'submit' || e.getAttribute('role') === 'button') item.text = clean(e.innerText || e.value);
       if (tag === 'select') { item.options = [...e.options].map((o) => clean(o.text)); item.value = e.value ? clean(e.selectedOptions[0]?.text) : ''; }
       else if (type === 'checkbox' || type === 'radio') item.value = e.checked ? 'checked' : '';
       else if (type === 'password') item.value = e.value ? '***' : '';

@@ -113,7 +113,7 @@ const SOURCE = { france_travail: "France Travail", adzuna: "Adzuna (agrégateur)
 const onboarded = () => S.me && S.me.profile.has_cv && S.me.profile.first_name && S.me.preferences.jobs.length;
 const consentKey = () => `cp-consent-${S.me?.id}`;
 const hasExtension = () => !!document.documentElement.dataset.candipilotExtension;
-const EXT_MIN = [2, 1, 0];   // lecture des fiches d'offre (Welcome to the Jungle)
+const EXT_MIN = [2, 1, 1];   // 2.1 : lecture des fiches (WTTJ) ; 2.1.1 : liens « Postuler »
 const extOutdated = () => { const v = (document.documentElement.dataset.candipilotExtension || "0").split(".").map(Number);
   for (let i = 0; i < 3; i++) { if ((v[i] || 0) !== EXT_MIN[i]) return (v[i] || 0) < EXT_MIN[i]; } return false; };
 const isTouch = () => matchMedia("(pointer: coarse)").matches;
