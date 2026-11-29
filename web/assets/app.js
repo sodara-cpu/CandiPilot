@@ -1000,8 +1000,8 @@ async function viewOffers() {
         <label class="sr-only" for="osort">Trier</label><select id="osort"><option value="score" ${UI.offerSort === "score" ? "selected" : ""}>Plus pertinentes</option><option value="recent" ${UI.offerSort === "recent" ? "selected" : ""}>Plus récentes</option></select></div>
       <div class="chips" role="group" aria-label="Filtrer">${Object.keys(LABEL).map((g) => `<button type="button" class="chip-btn" data-og="${g}" aria-pressed="${UI.offerGroup === g}">${LABEL[g]} <em>${count(g)}</em></button>`).join("")}</div>
       <p class="result-count" id="ocount" aria-live="polite"></p>
-      <div class="olist"><div class="olist-main"><div class="more-row" id="oprev"></div><ul class="list" id="oresults"></ul><div class="more-row" id="omore"></div></div>
-        <nav class="lift" id="lift" aria-label="Aller dans la liste"></nav></div>`
+      <nav class="jump" id="lift" aria-label="Aller dans la liste"></nav>
+      <div class="olist"><div class="olist-main"><div class="more-row" id="oprev"></div><ul class="list" id="oresults"></ul><div class="more-row" id="omore"></div></div></div>`
     : `<div class="panel empty">${icon("search")}<h2>${S.dash.search_running ? "Recherche en cours" : "Pas encore d'offre"}</h2><p>${S.dash.search_running ? "Les premières offres arrivent dans quelques minutes." : "Lance une recherche : CandiPilot interroge les sources listées à droite, puis analyse chaque offre."}</p></div>`}
     </div><aside class="dash-side">${sourcesPanel()}</aside></div>
     <section class="section"><details class="panel"><summary class="panel-pad spread" style="cursor:pointer;list-style:none"><span><b>Ajouter une annonce trouvée ailleurs</b><br><span class="caption">Elle suit le même circuit : analyse, préparation, envoi.</span></span>${icon("upload")}</summary>
@@ -1063,16 +1063,18 @@ async function viewOffers() {
     const had = box.contains(document.activeElement) ? (document.activeElement.classList.contains("lift-track") ? ".lift-track" : document.activeElement.classList.contains("down") ? ".lift-end.down" : null) : null;
     if (total <= PAGE) { box.innerHTML = ""; return; }
     const pct = (o) => Math.min(100, (o / total) * 100);
-    box.innerHTML = `<button type="button" class="lift-end" data-go="0" aria-label="Haut de la liste">${icon("arrow-left", "ico-s")}</button>
+    // Barre de navigation horizontale, collée sous la barre du haut : un segment par niveau (ou période), largeur ∝ nombre d'offres.
+    const segs = marks.length ? marks : [{ label: "Offres", offset: 0, count: total }];
+    box.innerHTML = `<button type="button" class="lift-end" data-go="0" aria-label="Haut de la liste">${icon("arrow-left", "ico-s")}<span>Haut</span></button>
       <div class="lift-track" role="slider" tabindex="0" aria-label="Position dans la liste" aria-valuemin="1" aria-valuemax="${total}" aria-valuenow="${start + 1}" aria-valuetext="Offres ${fmt(start + 1)} à ${fmt(Math.min(total, start + offers.length))} sur ${fmt(total)}">
-        <span class="lift-win" style="top:${pct(start)}%;height:${Math.max(3, pct(offers.length))}%"></span>
-        ${marks.map((m) => `<button type="button" class="lift-mark" style="top:${pct(m.offset)}%" data-go="${m.offset}" title="${esc(m.label)} : ${fmt(m.count)}"><span>${esc(m.label)}</span></button>`).join("")}</div>
-      <button type="button" class="lift-end down" data-go="${Math.max(0, total - PAGE)}" aria-label="Bas de la liste">${icon("arrow-left", "ico-s")}</button>`;
+        ${segs.map((m) => `<button type="button" class="lift-seg" style="flex:${m.count}" data-go="${m.offset}" title="${esc(m.label)} : ${fmt(m.count)}"><span>${esc(m.label)} <em>${fmt(m.count)}</em></span></button>`).join("")}
+        <span class="lift-win" style="left:${pct(start)}%;width:${Math.max(1.5, pct(offers.length))}%" aria-hidden="true"></span></div>
+      <button type="button" class="lift-end down" data-go="${Math.max(0, total - PAGE)}" aria-label="Bas de la liste"><span>Bas</span>${icon("arrow-left", "ico-s")}</button>`;
     box.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); go(+b.dataset.go); }));
     const tr = box.querySelector(".lift-track");
-    tr.addEventListener("click", (e) => { const r = tr.getBoundingClientRect(); go(Math.floor(((e.clientY - r.top) / r.height) * total / PAGE) * PAGE); });
+    tr.addEventListener("click", (e) => { const r = tr.getBoundingClientRect(); go(Math.floor(((e.clientX - r.left) / r.width) * total / PAGE) * PAGE); });
     tr.addEventListener("keydown", (e) => {
-      const k = { ArrowDown: PAGE, PageDown: PAGE * 5, ArrowUp: -PAGE, PageUp: -PAGE * 5 }[e.key];
+      const k = { ArrowDown: PAGE, ArrowRight: PAGE, PageDown: PAGE * 5, ArrowUp: -PAGE, ArrowLeft: -PAGE, PageUp: -PAGE * 5 }[e.key];
       if (k) { e.preventDefault(); go(start + k); } else if (e.key === "Home") { e.preventDefault(); go(0); } else if (e.key === "End") { e.preventDefault(); go(total - 1); }
     });
     if (had) box.querySelector(had)?.focus({ preventScroll: true });   // clavier : le focus reste sur l'ascenseur
