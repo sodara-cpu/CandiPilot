@@ -801,3 +801,5 @@ details.offer[open] > summary { border-bottom: 1px solid var(--line); }
 .dash-journey { margin-bottom: var(--s5); }
 .set-links { display: flex; flex-wrap: wrap; gap: 0 var(--s2); padding: 0 var(--s4) var(--s4); }
 .set-links .btn { min-height: 36px; padding: 0 var(--s2); }
+.more-row { display: flex; justify-content: center; margin-top: var(--s4); }
+.more-row .btn .caption { margin-left: 6px; color: var(--ink-3); font-weight: 400; }

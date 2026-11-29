@@ -76,6 +76,32 @@ def reset(db: Session = Depends(get_db, scope="function"), user: User = Depends(
     return {"offers": n_offers, "applications": len(ids), "kept": len(kept_offers), "task_id": t.id if t else None}
 
 
+@router.get("/offers/page")
+def offers_page(group: str = "good", q: str = "", sort: str = "score", offset: int = 0, limit: int = 30,
+                db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Offres par pages, filtrées et comptées côté serveur (des milliers d'offres possibles).
+    Retenue = au niveau d'exigence ou déjà devenue candidature ; en analyse = pas encore notée ; écartée = sous le seuil."""
+    from sqlalchemy import and_, exists, or_
+    limit = max(1, min(limit, 100))
+    min_score = user.preferences.min_score if user.preferences else 70
+    has_app = exists().where(Application.offer_id == Offer.id)
+    conds = {"good": or_(Offer.score >= min_score, has_app),
+             "pending": and_(Offer.score.is_(None), ~has_app),
+             "out": and_(Offer.score < min_score, ~has_app)}
+    base = select(Offer).where(Offer.user_id == user.id)
+    if q.strip():
+        like = f"%{q.strip().lower()}%"
+        base = base.where(or_(func.lower(Offer.company).like(like), func.lower(Offer.title).like(like), func.lower(Offer.location).like(like)))
+    count = lambda c: db.scalar(select(func.count()).select_from(base.where(c).subquery() if c is not None else base.subquery())) or 0  # noqa: E731
+    counts = {g: count(c) for g, c in conds.items()}
+    counts["all"] = count(None)
+    stmt = base.where(conds[group]) if group in conds else base
+    order = (Offer.created_at.desc(), Offer.id.desc()) if sort == "recent" else (Offer.score.desc().nulls_last(), Offer.id.desc())
+    rows = db.scalars(stmt.order_by(*order).offset(max(0, offset)).limit(limit)).all()
+    total = counts.get(group if group in conds else "all", 0)
+    return {"items": [_offer(o) for o in rows], "total": total, "counts": counts, "offset": offset, "limit": limit}
+
+
 @router.get("/offers")
 def offers(min_score: int = 0, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     rows = db.scalars(select(Offer).where(Offer.user_id == user.id, func.coalesce(Offer.score, 0) >= min_score)

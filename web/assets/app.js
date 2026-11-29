@@ -4,7 +4,7 @@
 
 const $app = document.getElementById("app");
 const S = { me: null, apps: [], dash: null };
-const UI = { appQuery: "", appGroup: "all", appSort: "recent", offerQuery: "", offerGroup: "good" };
+const UI = { appQuery: "", appGroup: "all", appSort: "recent", offerQuery: "", offerGroup: "good", offerSort: "score" };
 
 // ================================================================ outils
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -865,20 +865,24 @@ async function viewOffers() {
   $app.innerHTML = shell("offres", `<div class="stack-l" aria-busy="true"><span class="sk" style="width:160px;height:30px"></span><div class="panel panel-pad stack"><span class="sk" style="width:70%;height:14px"></span><span class="sk" style="width:50%;height:14px"></span></div></div>`);
   bindShell();
   // Candidatures relues ici : celles créées depuis le dernier passage sur l'accueil doivent compter comme retenues.
-  const [offers, apps, dash] = await Promise.all([api("/api/offers"), api("/api/applications"), api("/api/dashboard")]);
+  if (!["score", "recent"].includes(UI.offerSort)) UI.offerSort = "score";
+  const qs = (offset) => `/api/offers/page?group=${UI.offerGroup || "good"}&q=${encodeURIComponent(UI.offerQuery || "")}&sort=${UI.offerSort}&offset=${offset}&limit=30`;
+  const [page, apps, dash] = await Promise.all([api(qs(0)), api("/api/applications"), api("/api/dashboard")]);
   Object.assign(S, { apps, dash });
+  let offers = page.items, total = page.total, counts = page.counts;
   const appBy = Object.fromEntries(S.apps.map((a) => [a.offer.id, a]));
   const min = Number(S.me.preferences.min_score) || 70;
-  const groupOf = (o) => appBy[o.id] || (o.score ?? -1) >= min ? "good" : o.score === null ? "pending" : "out";
   const LABEL = { good: "Retenues", pending: "En analyse", out: "Écartées", all: "Toutes" };
   if (!LABEL[UI.offerGroup]) UI.offerGroup = "good";
-  const count = (g) => g === "all" ? offers.length : offers.filter((o) => groupOf(o) === g).length;
+  const count = (g) => (counts[g] ?? 0).toLocaleString("fr-FR");
   $app.querySelector("main").innerHTML = `<header class="page-head"><div><h1>Offres</h1><p>Chaque offre trouvée est analysée face à ton profil : celles qui atteignent ton exigence sont retenues et deviennent des dossiers de candidature.</p></div>
       <button class="btn" data-discover ${S.dash.search_running ? "disabled" : ""}>${icon("search")}${S.dash.search_running ? "Recherche en cours…" : "Chercher de nouvelles offres"}</button></header>
     <div class="dash"><div class="dash-main">
-    ${offers.length ? `<div class="toolbar" role="search"><div class="with-icon">${icon("search")}<label class="sr-only" for="oq">Rechercher une offre</label><input id="oq" type="search" placeholder="Entreprise, poste, ville" value="${esc(UI.offerQuery)}"></div></div>
+    ${counts.all || UI.offerQuery ? `<div class="toolbar" role="search"><div class="with-icon">${icon("search")}<label class="sr-only" for="oq">Rechercher une offre</label><input id="oq" type="search" placeholder="Entreprise, poste, ville" value="${esc(UI.offerQuery)}"></div>
+        <label class="sr-only" for="osort">Trier</label><select id="osort"><option value="score" ${UI.offerSort === "score" ? "selected" : ""}>Plus pertinentes</option><option value="recent" ${UI.offerSort === "recent" ? "selected" : ""}>Plus récentes</option></select></div>
       <div class="chips" role="group" aria-label="Filtrer">${Object.keys(LABEL).map((g) => `<button type="button" class="chip-btn" data-og="${g}" aria-pressed="${UI.offerGroup === g}">${LABEL[g]} <em>${count(g)}</em></button>`).join("")}</div>
-      <p class="result-count" id="ocount" aria-live="polite"></p><ul class="list" id="oresults"></ul>`
+      <p class="result-count" id="ocount" aria-live="polite"></p><ul class="list" id="oresults"></ul>
+      <div class="more-row" id="omore"></div>`
     : `<div class="panel empty">${icon("search")}<h2>${S.dash.search_running ? "Recherche en cours" : "Pas encore d'offre"}</h2><p>${S.dash.search_running ? "Les premières offres arrivent dans quelques minutes." : "Lance une recherche : CandiPilot interroge les sources listées à droite, puis analyse chaque offre."}</p></div>`}
     </div><aside class="dash-side">${sourcesPanel()}</aside></div>
     <section class="section"><details class="panel"><summary class="panel-pad spread" style="cursor:pointer;list-style:none"><span><b>Ajouter une annonce trouvée ailleurs</b><br><span class="caption">Elle suit le même circuit : analyse, préparation, envoi.</span></span>${icon("upload")}</summary>
@@ -905,18 +909,35 @@ async function viewOffers() {
         <div class="row"><a class="btn secondary" href="${esc(o.url)}" target="_blank" rel="noopener">Ouvrir l'annonce ${icon("external", "ico-s")}</a>
           ${a ? `<a class="btn" href="#/candidatures/${a.id}">Voir la candidature</a>` : ""}</div></div></details></li>`;
   };
+  const fmt = (n) => n.toLocaleString("fr-FR");
   const draw = () => {
-    const q = UI.offerQuery.toLowerCase().trim();
-    const rows = offers.filter((o) => (UI.offerGroup === "all" || groupOf(o) === UI.offerGroup) && (!q || `${o.company} ${o.title} ${o.location}`.toLowerCase().includes(q)));
-    document.getElementById("ocount").textContent = plural(rows.length, "offre", "offres");
-    document.getElementById("oresults").innerHTML = rows.length ? rows.map(row).join("")
-      : `<li class="empty"><p>${q ? "Aucune offre ne correspond à cette recherche." : emptyWhy[UI.offerGroup]}</p></li>`;
+    document.getElementById("ocount").textContent = total ? `${fmt(offers.length)} sur ${fmt(total)} ${total > 1 ? "offres" : "offre"}` : "";
+    document.getElementById("oresults").innerHTML = offers.length ? offers.map(row).join("")
+      : `<li class="empty"><p>${UI.offerQuery ? "Aucune offre ne correspond à cette recherche." : emptyWhy[UI.offerGroup]}</p></li>`;
+    const left = total - offers.length;
+    document.getElementById("omore").innerHTML = left > 0
+      ? `<button class="btn secondary" type="button" id="omore-btn">Afficher ${fmt(Math.min(30, left))} de plus <span class="caption">(${fmt(left)} restantes)</span></button>` : "";
+    document.getElementById("omore-btn")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
+      const next = await api(qs(offers.length)); offers = offers.concat(next.items); total = next.total; counts = next.counts;
+      const first = offers.length - next.items.length; draw();
+      document.querySelectorAll("#oresults > li")[first]?.querySelector("summary")?.focus({ preventScroll: true });   // clavier : on reprend où l'on était
+    }));
   };
-  if (offers.length) {
+  let seq = 0;
+  const reload = async () => {                // filtre, recherche ou tri changés : on repart de la première page
+    const my = ++seq, r = await api(qs(0));
+    if (my !== seq) return;                   // une frappe plus récente a déjà relancé la recherche
+    offers = r.items; total = r.total; counts = r.counts;
+    $app.querySelectorAll("[data-og]").forEach((b) => { b.querySelector("em").textContent = fmt(counts[b.dataset.og] ?? 0); });
     draw();
-    document.getElementById("oq").addEventListener("input", (e) => { UI.offerQuery = e.target.value; draw(); });
+  };
+  if (document.getElementById("oresults")) {
+    draw();
+    let t;
+    document.getElementById("oq").addEventListener("input", (e) => { UI.offerQuery = e.target.value; clearTimeout(t); t = setTimeout(reload, 250); });
+    document.getElementById("osort").addEventListener("change", (e) => { UI.offerSort = e.target.value; reload(); });
     $app.querySelectorAll("[data-og]").forEach((b) => b.addEventListener("click", () => {
-      UI.offerGroup = b.dataset.og; $app.querySelectorAll("[data-og]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); draw();
+      UI.offerGroup = b.dataset.og; $app.querySelectorAll("[data-og]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); reload();
     }));
   }
   document.getElementById("add").addEventListener("submit", (e) => {

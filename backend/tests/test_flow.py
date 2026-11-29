@@ -651,3 +651,27 @@ def test_credit_epuise_plus_d_onglets_ouverts_en_boucle(client, sent, monkeypatc
     from candipilot.config import get_settings
     monkeypatch.setattr(get_settings(), "admin_emails", "credit2@test.fr")          # l'exploitant, lui, voit la cause
     assert "Crédit Anthropic épuisé" in client.get("/api/dashboard").json()["brain_issue"]
+
+
+def test_offres_par_pages(client, sent, fake_sources):
+    """Des milliers d'offres : pages, filtres et compteurs calculés côté serveur."""
+    from candipilot.db import SessionLocal
+    from candipilot.models import Application, AppStatus, Offer, User
+    assert client.post("/api/auth/signup", json={"email": "pages@test.fr", "password": "motdepasse1"}).status_code == 201
+    client.put("/api/preferences", json={"jobs": ["analyste"], "min_score": 70})
+    with SessionLocal() as db:
+        uid = db.query(User).filter(User.email == "pages@test.fr").one().id
+        for i in range(250):
+            db.add(Offer(user_id=uid, source="manual", url=f"https://x.fr/{i}", title=f"Analyste {i}", company="Acme" if i % 2 else "Borel",
+                         fingerprint=f"p{i}", score=(None if i % 5 == 0 else 90 if i % 5 == 1 else 40)))
+        db.flush()
+        low = db.query(Offer).filter(Offer.user_id == uid, Offer.score == 40).first()
+        db.add(Application(user_id=uid, offer_id=low.id, status=AppStatus.queued))   # sous le seuil mais déjà candidature : retenue
+        db.commit()
+    r = client.get("/api/offers/page?group=good&limit=30").json()
+    assert r["counts"] == {"good": 51, "pending": 50, "out": 149, "all": 250} and r["total"] == 51 and len(r["items"]) == 30
+    r2 = client.get("/api/offers/page?group=good&limit=30&offset=30").json()
+    assert len(r2["items"]) == 21 and not {o["id"] for o in r["items"]} & {o["id"] for o in r2["items"]}
+    r3 = client.get("/api/offers/page?group=all&q=borel&limit=100").json()
+    assert r3["total"] == 125 and all(o["company"] == "Borel" for o in r3["items"])
+    assert len(client.get("/api/offers").json()) <= 300            # ancien contrat inchangé
