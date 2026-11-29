@@ -45,6 +45,11 @@ et un outil de test (`tools/ui/flow.py`). Serveur, extension, API, données, mod
 6. **Prérequis visibles au bon moment** : le lancement au signal prévient si l'extension n'est pas connectée.
 7. **Mobile** : bandeau de la prochaine action plus compact, quota et interrupteur sur une ligne.
 8. Le rappel « Confirme ce que CandiPilot peut faire » n'est plus affiché quand des candidatures sont déjà parties.
+9. **Cloche** : elle ouvre le panneau des notifications (action requise, à envoyer par toi, confirmée), avec les
+   interventions en attente en tête et un lien vers chaque candidature. Le chiffre compte les notifications non lues ;
+   ouvrir le panneau les marque comme lues (repère `notify_read` dans le journal, aucune colonne ajoutée). S'il ne
+   reste que des interventions en attente, un simple point remplace le chiffre. API : `GET /api/notifications`,
+   `POST /api/notifications/read`.
 
 ## Hors chantier (modèle de données), à décider séparément
 

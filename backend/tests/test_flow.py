@@ -707,3 +707,25 @@ def test_selection_multiple_postuler(client, sent, fake_sources):
         user.profile.cv_text = "Analyste financier, Excel"
         pipeline.run_prepare(db, user, apps[ids[1]])
         assert apps[ids[1]].status == AppStatus.queued
+
+
+def test_cloche_notifications_lues(client, sent, monkeypatch, fake_sources):
+    ext, job = _one_job(client, monkeypatch, fake_sources, "cloche@test.fr")
+    aid = job["application_id"]
+    assert client.get("/api/notifications").json() == {"items": [], "unread": 0}
+    client.post("/api/agent/step", headers=ext, json={"application_id": aid, "snapshot": dict(FORM, signals={"captcha": True})})
+    client.post("/api/agent/resume", headers=ext, json={"application_id": aid})
+    job = client.get("/api/agent/next", headers=ext).json()["job"]
+    client.post("/api/agent/step", headers=ext, json={"application_id": aid, "snapshot": DONE})
+    n = client.get("/api/notifications").json()
+    assert n["unread"] == 2 and [i["event"] for i in n["items"]] == ["submitted", "needs_user"]
+    first = n["items"][0]
+    assert first["link"] == f"#/candidatures/{aid}" and first["company"] == "Acme" and first["text"] and first["unread"]
+    assert n["items"][1]["reason"] == "captcha"
+    assert client.get("/api/dashboard").json()["notifications_unread"] == 2
+    # Ouvrir la cloche marque tout comme lu ; un repère plus grand que le dernier id est ramené au dernier id.
+    assert client.post("/api/notifications/read", json={"upto": first["id"] + 999}).json() == {"unread": 0}
+    assert not any(i["unread"] for i in client.get("/api/notifications").json()["items"])
+    # Isolation : un autre compte ne voit rien.
+    _signup(client, "autre-cloche@test.fr")
+    assert client.get("/api/notifications").json()["items"] == []

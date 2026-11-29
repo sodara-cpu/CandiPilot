@@ -236,12 +236,72 @@ def dashboard(db: Session = Depends(get_db, scope="function"), user: User = Depe
             "sent_last_24h": agent.sent_today(db, user.id), "daily_limit": user.daily_limit, "paused": user.paused,
             "to_do": [_app(a) for a in agent.open_for_user(db, user)],
             "brain_issue": pipeline.brain_issue(db, user.id, pipeline.is_admin(user)),
+            "notifications_unread": unread_count(db, user),
             "unscored": db.scalar(select(func.count(Offer.id)).where(Offer.user_id == user.id, Offer.score.is_(None))) or 0,
             "relevant": db.scalar(select(func.count(Offer.id)).where(
                 Offer.user_id == user.id, Offer.score >= (user.preferences.min_score if user.preferences else 70))) or 0,
             "last_search": _last_search(db, user),
             "search_running": bool(db.scalar(select(Task.id).where(Task.user_id == user.id, Task.kind == "discover",
                                                                    Task.status.in_(("queued", "running"))).limit(1)))}
+
+
+# ---------------------------------------------------------------- cloche : notifications de l'utilisateur
+# Le repère « lu » est un événement notify_read (data.upto = dernier id vu) : aucune colonne à ajouter.
+SHOWN = ("needs_user", "submitted", "prefilled", "failed", "ops_alert")
+
+
+def _seen_upto(db: Session, user: User) -> int:
+    e = db.scalar(select(Event).where(Event.user_id == user.id, Event.kind == "notify_read").order_by(Event.id.desc()).limit(1))
+    return int((e.data or {}).get("upto", 0)) if e else 0
+
+
+def _notif_query(user: User):
+    return select(Event).where(Event.user_id == user.id, Event.kind == "notify")
+
+
+def unread_count(db: Session, user: User) -> int:
+    upto = _seen_upto(db, user)
+    rows = db.scalars(_notif_query(user).where(Event.id > upto).order_by(Event.id.desc()).limit(100)).all()
+    return sum(1 for e in rows if (e.data or {}).get("event") in SHOWN)
+
+
+@router.get("/notifications")
+def notifications(limit: int = 20, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    upto, items = _seen_upto(db, user), []
+    for e in db.scalars(_notif_query(user).order_by(Event.id.desc()).limit(200)).all():
+        d = e.data or {}
+        if d.get("event") not in SHOWN:
+            continue
+        pl = d.get("payload") or {}
+        link = d.get("link") or pl.get("link") or ""
+        a = db.get(Application, e.application_id) if e.application_id else None
+        items.append({"id": e.id, "event": d["event"], "subject": e.message,
+                      "text": d.get("text") or pl.get("message") or "",
+                      "link": ("#" + link.split("#", 1)[1]) if "#" in link else (f"#/candidatures/{a.id}" if a else ""),
+                      "company": a.offer.company if a else pl.get("company", ""),
+                      "title": a.offer.title if a else pl.get("title", ""),
+                      "reason": d.get("reason") or pl.get("reason") or "",
+                      "at": e.created_at.isoformat(), "unread": e.id > upto})
+        if len(items) >= max(1, min(limit, 50)):
+            break
+    return {"items": items, "unread": sum(1 for i in items if i["unread"])}
+
+
+class ReadIn(BaseModel):
+    upto: int
+
+
+@router.post("/notifications/read")
+def notifications_read(body: ReadIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    mark = db.scalar(select(Event).where(Event.user_id == user.id, Event.kind == "notify_read").order_by(Event.id.desc()).limit(1))
+    top = db.scalar(select(func.max(Event.id)).where(Event.user_id == user.id, Event.kind == "notify")) or 0
+    upto = max(min(body.upto, top), _seen_upto(db, user))
+    if mark:
+        mark.data = {"upto": upto}
+    else:
+        db.add(Event(user_id=user.id, kind="notify_read", message="Notifications lues", data={"upto": upto}))
+    db.flush()
+    return {"unread": unread_count(db, user)}
 
 
 def _last_search(db: Session, user: User) -> dict | None:

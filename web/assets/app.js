@@ -170,7 +170,8 @@ function shell(current, inner) {
         <p class="crumbs">CandiPilot ${icon("arrow-left", "ico-s")}<b>${PAGE_NAME[current] || ""}</b></p>
         <form class="search-pill" role="search" data-search><label class="sr-only" for="top-q">Rechercher une candidature</label>${icon("search", "ico-s")}<input id="top-q" type="search" placeholder="Rechercher une entreprise, un poste…"></form>
         <div class="top-actions">
-          <a class="icon-btn bell" href="#/accueil" aria-label="${todo ? `${todo} intervention${todo > 1 ? "s" : ""} en attente` : "Aucune intervention en attente"}">${icon("bell")}${todo ? `<span class="dot" aria-hidden="true">${todo}</span>` : ""}</a>
+          <div class="menu notif"><button type="button" class="icon-btn bell" aria-haspopup="menu" aria-expanded="false" data-bell aria-label="${esc(bellLabel(todo))}">${icon("bell")}${bellDot(todo)}</button>
+            <div role="menu" hidden class="notif-panel" aria-label="Notifications"><p class="menu-head">Notifications</p><div data-notif-list><p class="notif-empty">Chargement…</p></div></div></div>
           <div class="menu"><button type="button" class="chip-user" aria-haspopup="menu" aria-expanded="false" aria-label="Mon compte"><span class="avatar" aria-hidden="true">${esc(initials())}</span>
             <span><b>${esc(p.first_name ? `${p.first_name} ${p.last_name}`.trim() : S.me.email)}</b><span>Pilote : ${esc(ps.label.toLowerCase())}</span></span></button>
             <div role="menu" hidden><p class="menu-head">${esc(S.me.email)}</p>
@@ -188,10 +189,57 @@ function bindShell() {
     e.preventDefault(); UI.appQuery = e.target.querySelector("input").value; UI.appGroup = "all";
     if (location.hash === "#/candidatures") viewApps(); else go("candidatures");
   });
+  $app.querySelector("[data-bell]")?.addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    setTimeout(() => { if (!btn.nextElementSibling.hidden) openNotifs(btn); });   // après l'ouverture par le gestionnaire des menus
+  });
   $app.querySelectorAll("[data-logout]").forEach((b) => b.addEventListener("click", async () => {
     await api("/api/auth/logout", { method: "POST" }); S.me = null; location.href = "/";
   }));
 }
+// ================================================================ cloche : notifications
+const unreadN = () => S.dash?.notifications_unread || 0;
+function bellLabel(todo) {
+  const u = unreadN();
+  return `Notifications${u ? `, ${plural(u, "non lue", "non lues")}` : ""}${todo ? `, ${plural(todo, "intervention en attente", "interventions en attente")}` : ""}`;
+}
+function bellDot(todo) {
+  const u = unreadN();
+  return u ? `<span class="dot" aria-hidden="true">${u > 9 ? "9+" : u}</span>` : todo ? `<span class="dot sm" aria-hidden="true"></span>` : "";
+}
+function notifView(n) {
+  const c = n.company ? esc(n.company) : "";
+  const needs = { login: ["key", "Connexion requise"], captcha: ["alert", "Vérification requise"], question: ["question", "Question à trancher"], blocked: ["alert", "Candidature bloquée"] }[n.reason] || ["bell", "Action requise"];
+  const [ico, tone, title] = {
+    needs_user: [needs[0], "amber", c ? `${needs[1]} chez ${c}` : needs[1]],
+    prefilled: ["send", "amber", c ? `À envoyer par toi : ${c}` : "À envoyer par toi"],
+    submitted: ["check", "green", c ? `Candidature confirmée chez ${c}` : "Candidature confirmée"],
+    failed: ["x", "", c ? `Candidature écartée : ${c}` : "Candidature écartée"],
+    ops_alert: ["shield", "blue", "Alerte exploitant"],
+  }[n.event] || ["bell", "", esc(n.subject)];
+  return `<a role="menuitem" class="notif-item ${n.unread ? "unread" : ""}" href="${esc(n.link || "#/candidatures")}">
+    <span class="tile ${tone}" aria-hidden="true">${icon(ico, "ico-s")}</span>
+    <span class="notif-body"><b>${title}${n.unread ? '<span class="sr-only">, non lue</span>' : ""}</b>${n.text ? `<span class="notif-text">${esc(n.text)}</span>` : ""}<span class="notif-when">${esc(when(n.at))}</span></span></a>`;
+}
+async function openNotifs(btn) {
+  const box = btn.nextElementSibling.querySelector("[data-notif-list]");
+  const todo = S.apps.filter((a) => GROUP[a.status] === "you").length;
+  let n;
+  try { n = await api("/api/notifications?limit=15"); } catch { box.innerHTML = `<p class="notif-empty">Notifications indisponibles pour le moment. Réessaie dans un instant.</p>`; return; }
+  const waiting = todo ? `<a role="menuitem" class="notif-todo" href="#/accueil">${icon("bell", "ico-s")}<span>${plural(todo, "intervention t'attend", "interventions t'attendent")}</span><span class="notif-go">Traiter</span></a>` : "";
+  box.innerHTML = waiting + (n.items.length
+    ? `<div class="notif-list">${n.items.map(notifView).join("")}</div><a role="menuitem" class="notif-all" href="#/candidatures">Voir toutes les candidatures</a>`
+    : `<p class="notif-empty">Rien pour l'instant. Tu seras prévenu ici quand une candidature est confirmée ou attend ton action.</p>`);
+  if (!btn.nextElementSibling.hidden) box.querySelector("[role=menuitem]")?.focus();
+  if (n.unread) {
+    try { await api("/api/notifications/read", { method: "POST", body: { upto: n.items[0].id } }); } catch { return; }
+    if (S.dash) S.dash.notifications_unread = 0;
+    btn.querySelector(".dot")?.remove();
+    btn.insertAdjacentHTML("beforeend", bellDot(todo));
+    btn.setAttribute("aria-label", bellLabel(todo));
+  }
+}
+
 function skeleton() {
   const line = (w, h = 14) => `<span class="sk" style="width:${w};height:${h}px"></span>`;
   return `<div class="shell"><nav class="rail" aria-hidden="true"><span class="brand"><span class="brand-mark"></span>CandiPilot</span></nav>

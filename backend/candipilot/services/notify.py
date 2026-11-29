@@ -59,5 +59,6 @@ def send(db: Session, user: User, event: str, subject: str, message: str, link: 
                  json={"chat_id": user.telegram_chat_id, "text": f"{subject}\n{message}\n{link}".strip()}):
             sent.append("telegram")
     db.add(Event(user_id=user.id, application_id=application_id, kind="notify", message=subject,
-                 data={"event": event, "channels": sent}))
+                 data={"event": event, "channels": sent, "text": message[:600], "link": link,
+                       "reason": extra.get("reason", "")}))
     return sent
