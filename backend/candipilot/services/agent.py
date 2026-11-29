@@ -83,7 +83,7 @@ def receive_read(db: Session, user: User, offer: Offer, ld_blocks: list[str]) ->
 
 
 MAX_INTERRUPTIONS = 3
-STALE_APPLYING = timedelta(minutes=15)
+STALE_APPLYING = timedelta(minutes=5)
 
 
 def interrupt(db: Session, user: User, app: Application, reason: str) -> None:
@@ -119,20 +119,21 @@ def paused_stop(db: Session, user: User, app: Application) -> dict | None:
     return {"actions": [], "stop": True, "status": app.status.value, "message": "Pilote en pause : candidature arrêtée avant l'envoi."}
 
 
-def release_stale(db: Session, user: User) -> None:
-    """Candidatures « en cours » sans nouvelle de l'extension depuis 15 minutes (Chrome fermé en plein dépôt…)."""
-    limit = now() - STALE_APPLYING
+def release_stale(db: Session, user: User, idle: bool = False) -> None:
+    """Candidatures « en cours » abandonnées (Chrome fermé en plein dépôt…) : sans nouvelle depuis 5 minutes, ou tout de
+    suite quand l'extension demande du travail (elle ne dépose qu'une candidature à la fois : celle-ci n'est plus suivie)."""
+    limit = now() if idle else now() - STALE_APPLYING
     for app in db.scalars(select(Application).where(Application.user_id == user.id, Application.status == AppStatus.applying)).all():
         upd = app.updated_at if app.updated_at.tzinfo else app.updated_at.replace(tzinfo=limit.tzinfo)
         if upd < limit:
-            interrupt(db, user, app, "plus de nouvelles de l'extension")
+            interrupt(db, user, app, "tentative précédente abandonnée" if idle else "plus de nouvelles de l'extension")
 
 
 def next_job(db: Session, user: User, reads: bool = False) -> dict | None:
     """Prochaine tâche pour les mains : d'abord une candidature (reprises comprises), sinon une fiche à lire."""
     if user.paused:
         return None
-    release_stale(db, user)
+    release_stale(db, user, idle=True)
     if sent_today(db, user.id) >= (user.daily_limit or get_settings().default_daily_limit):
         return read_job(db, user) if reads else None
     app = db.scalar(select(Application).where(Application.user_id == user.id, Application.status == AppStatus.queued)

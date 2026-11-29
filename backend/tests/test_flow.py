@@ -618,3 +618,10 @@ def test_pause_arrete_avant_envoi(client, sent, monkeypatch, fake_sources):
     client.put("/api/settings", json={"submit_mode": "validate", "paused": True})
     r = _turn(client, ext, aid, JOBPAGE)
     assert r["stop"] and r["status"] == "awaiting_validation"
+
+
+def test_tentative_abandonnee_relancee_des_que_l_extension_est_libre(client, sent, monkeypatch, fake_sources):
+    """L'extension redemande du travail : la candidature restée « en cours » est reprise tout de suite, pas 15 min après."""
+    ext, aid = _screen_job(client, monkeypatch, fake_sources, "libre@test.fr")
+    job = client.get("/api/agent/next?v=3.0.0", headers=ext).json()["job"]
+    assert job and job["application_id"] == aid
