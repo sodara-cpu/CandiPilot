@@ -323,10 +323,11 @@ const geoCache = new Map();
 async function placeSource(q) {
   const local = ranked(PLACES, q);
   if (q.length < 2 || local.length >= 8) return local;
-  if (!geoCache.has(q)) geoCache.set(q, fetch(`https://geo.api.gouv.fr/communes?nom=${encodeURIComponent(q)}&fields=nom,codeDepartement,population&boost=population&limit=8`)
+  if (!geoCache.has(q)) geoCache.set(q, fetch(`https://geo.api.gouv.fr/communes?nom=${encodeURIComponent(q)}&fields=nom,codeDepartement,population&boost=population&limit=20`)
     .then((r) => r.ok ? r.json() : []).catch(() => []));
   const seen = new Set(local.map((x) => fold(x.label)));
-  const far = (await geoCache.get(q)).filter((c) => !seen.has(fold(c.nom))).map((c) => ({ label: c.nom, hint: c.codeDepartement ? `${c.codeDepartement}` : "" }));
+  const far = (await geoCache.get(q)).filter((c) => !seen.has(fold(c.nom))).sort((a, b) => (b.population || 0) - (a.population || 0))
+    .map((c) => ({ label: c.nom, hint: c.codeDepartement ? `${c.codeDepartement}` : "" }));
   return local.concat(far);
 }
 let JOB_POOL_ = null;
@@ -347,7 +348,7 @@ function toIsoDate(v) {
   m = x.match(/^(?:(\d{1,2})(?:er)?\s+)?([a-z]+)\s+(\d{4})$/); if (m && MONTHS.indexOf(m[2]) >= 0) return `${m[3]}-${String(MONTHS.indexOf(m[2]) + 1).padStart(2, "0")}-${(m[1] || "1").padStart(2, "0")}`;
   return "";
 }
-const frDate = (iso) => iso ? new Date(`${iso}T12:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : "";
+const frDate = (iso) => iso ? new Date(`${iso}T12:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }).replace(/^1 /, "1er ") : "";
 // Téléphone : « 0612345678 » devient « 06 12 34 56 78 » ; « 33612… » devient « +33 6 12 34 56 78 ».
 function tidyPhone(v) {
   const d = v.replace(/[^\d+]/g, "");
