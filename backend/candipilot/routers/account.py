@@ -15,7 +15,7 @@ from ..db import get_db
 from ..models import AuthSession, Document, Preferences, Profile, SiteLevel, SiteRule, SubmitMode, User, now
 from ..security import (COOKIE, _h, current_user, drop_session, find_session, hash_password, login_limiter, new_session,
                         reset_limiter, verify_password)
-from ..services import documents, i18n, notify, pipeline, sites
+from ..services import documents, i18n, notify, pipeline, sites, userkeys
 
 TERMS_VERSION = "2026-11-29"     # version des conditions et de la politique de confidentialité acceptée à l'inscription
 
@@ -341,6 +341,8 @@ def me(user: User = Depends(current_user)):
     return {"id": user.id, "email": user.email, "submit_mode": user.submit_mode.value, "daily_limit": user.daily_limit,
             "email_verified": bool(user.email_verified_at), "mail_enabled": mail_enabled(), "lang": i18n.lang_of(user),
             "admin": pipeline.is_admin(user),
+            "claude_key": {"set": bool(user.anthropic_key_enc), "hint": user.anthropic_key_hint,
+                           "available": userkeys.enabled(), "shared": userkeys.may_use_shared(user)},
             "tracker": {"configured": bool(user.tracker_url)},
             "extension": {"seen_at": seen.isoformat() if seen else None, "version": user.extension_version or "",
                           "connected": bool(seen and (datetime.now(timezone.utc) - seen).total_seconds() < 330)},
@@ -431,6 +433,40 @@ def put_settings(body: SettingsIn, db: Session = Depends(get_db, scope="function
         setattr(user, k, v)
     held = pipeline.hold_queued(db, user) if body.submit_mode == SubmitMode.validate else 0
     return {"ok": True, "held": held}
+
+
+class ClaudeKeyIn(BaseModel):
+    key: str = Field(min_length=10, max_length=300)
+
+
+@router.put("/claude-key")
+def put_claude_key(body: ClaudeKeyIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Clé Claude personnelle : vérifiée auprès d'Anthropic (gratuit), puis enregistrée chiffrée. Jamais renvoyée."""
+    from ..models import Task
+    if not userkeys.enabled():
+        raise HTTPException(503, "Fonction pas encore activée sur cette plateforme.")
+    reset_limiter.check(f"claude-key:{user.id}")
+    key = body.key.strip()
+    why = userkeys.check(key)
+    if why == "format":
+        raise HTTPException(422, "Ce n'est pas une clé Claude : elle commence par « sk-ant- ».")
+    if why == "refused":
+        raise HTTPException(422, "Anthropic refuse cette clé : vérifie-la dans ta console Anthropic.")
+    if why:
+        raise HTTPException(503, "Anthropic ne répond pas pour l'instant : réessaie dans un moment.")
+    user.anthropic_key_enc, user.anthropic_key_hint = userkeys.encrypt(key), userkeys.hint(key)
+    # Ce qui attendait une clé repart tout de suite.
+    for t in db.scalars(select(Task).where(Task.user_id == user.id, Task.status == "queued")):
+        t.run_after = now()
+    pipeline.journal(db, user.id, "account", "Clé Claude personnelle enregistrée")
+    return {"ok": True, "hint": user.anthropic_key_hint}
+
+
+@router.delete("/claude-key")
+def delete_claude_key(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    user.anthropic_key_enc, user.anthropic_key_hint = "", ""
+    pipeline.journal(db, user.id, "account", "Clé Claude personnelle supprimée")
+    return {"ok": True}
 
 
 @router.get("/sites")

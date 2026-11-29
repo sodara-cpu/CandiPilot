@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import AppStatus, Application, Event, Offer, SiteLevel, SubmitMode, User, now
 from . import ats_rules, pipeline, queue, sites, usage
-from .brain import get_brain
+from .brain import brain_for
 
 FINAL_SUBMIT = re.compile(r"(envoyer|soumettre|valider)\s+(ma\s+|la\s+)?candidature|^\s*(submit|send)(\s+application)?\s*$|"
                           r"^\s*(envoyer|soumettre)\s*$", re.I)
@@ -151,6 +151,9 @@ def next_job(db: Session, user: User, reads: bool = False) -> dict | None:
     release_stale(db, user, idle=True)
     if brain_resting(db, user):
         return None
+    from . import userkeys
+    if not get_settings().fake_llm and not user.anthropic_key_enc and not userkeys.may_use_shared(user):
+        return None                    # compte sans clé Claude : rien à faire tant qu'il n'en a pas ajouté une
     if sent_today(db, user.id) >= (user.daily_limit or get_settings().default_daily_limit):
         return read_job(db, user) if reads else None
     app = db.scalar(select(Application).where(Application.user_id == user.id, Application.status == AppStatus.queued)
@@ -291,7 +294,7 @@ def hesitation(decision: dict, snapshot: dict, elements: dict) -> str:
 
 def _ask(db: Session, user: User, app: Application, ctx: dict, trimmed: dict, screenshot: str, model: str) -> dict:
     with usage.track(db, user.id, "agent", application_id=app.id):
-        return get_brain().next_actions(ctx, trimmed, screenshot, model=model)
+        return brain_for(user).next_actions(ctx, trimmed, screenshot, model=model)
 
 
 def _decide(db: Session, user: User, app: Application, level: SiteLevel, snapshot: dict, screenshot: str,
@@ -471,7 +474,7 @@ def watch(db: Session, user: User, app: Application, snapshot: dict) -> dict:
             return {"actions": [], "stop": False, "status": "prefilled", "wait": True}
         app.proof = {**app.proof, "watch_fp": fp}
         with usage.track(db, user.id, "watch", application_id=app.id):
-            decision = get_brain().next_actions(_context(user, app, SiteLevel.prefill) | {"mode": "watch_confirmation"}, trimmed,
+            decision = brain_for(user).next_actions(_context(user, app, SiteLevel.prefill) | {"mode": "watch_confirmation"}, trimmed,
                                                 model=get_settings().model_agent)
         cand = (decision.get("confirmation_text") or "").strip()
         if decision.get("next") == "done" and cand and ats_rules.norm(cand)[:60] in ats_rules.norm(raw):

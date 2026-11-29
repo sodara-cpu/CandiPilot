@@ -103,6 +103,7 @@ const UI = { appQuery: "", appGroup: "all", appSort: "recent", offerQuery: "", o
 
 // ================================================================ outils
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const lcFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);   // « Clé Claude à ajouter » → « clé Claude à ajouter »
 const icon = (n, cls = "") => `<svg class="ico ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
 const day = (iso) => iso ? new Date(iso).toLocaleDateString(LOC(), { day: "numeric", month: "long" }) : "";
@@ -223,6 +224,10 @@ function pilotState() {
   const ready = (d.applications?.queued || 0) + (d.applications?.awaiting_validation || 0);
   if (S.me.paused) return { key: "paused", tone: "off", label: "En pause", detail: "Aucune recherche ni candidature ne part tant que le pilote est en pause." };
   if (!p.has_cv || !pr.jobs.length) return { key: "setup", tone: "you", label: "Profil incomplet", detail: !p.has_cv ? "Ajoute ton CV pour que les offres puissent être analysées." : "Indique au moins un métier recherché.", href: !p.has_cv ? "#/reglages/profil" : "#/reglages/recherche", cta: "Compléter" };
+  const ck = S.me.claude_key || {};
+  if (!ck.set && !ck.shared) return ck.available
+    ? { key: "nokey", tone: "you", label: "Clé Claude à ajouter", detail: "Ajoute ta clé Claude pour lancer l'analyse des offres et les candidatures : c'est elle qui paie ta consommation.", href: "#/reglages/cle", cta: "Ajouter ma clé" }
+    : { key: "nokey", tone: "you", label: "Compte en attente", detail: "Ton compte attend son activation : aucune analyse ni candidature ne part pour l'instant." };
   if (d.brain_issue) return { key: "brain", tone: "you", label: "Analyse en pause", detail: d.brain_issue };
   if (!ext.connected) return { key: "noext", tone: "you", label: "En attente de l'extension",
     detail: `${ext.seen_at ? `Extension vue pour la dernière fois ${when(ext.seen_at)}.` : "L'extension n'a encore jamais contacté CandiPilot."} Les dépôts se font depuis Chrome, sur ton ordinateur : ouvre Chrome avec l'extension reliée${ready ? ` pour envoyer ${plural(ready, "candidature prête", "candidatures prêtes")}` : ""}.`,
@@ -271,7 +276,7 @@ function shell(current, inner) {
           <div class="menu notif"><button type="button" class="icon-btn bell" aria-haspopup="menu" aria-expanded="false" data-bell aria-label="${esc(bellLabel(todo))}">${icon("bell")}${bellDot(todo)}</button>
             <div role="menu" hidden class="notif-panel" aria-label="Notifications"><p class="menu-head">Notifications</p><div data-notif-list><p class="notif-empty">Chargement…</p></div></div></div>
           <div class="menu"><button type="button" class="chip-user" aria-haspopup="menu" aria-expanded="false" aria-label="Mon compte"><span class="avatar" aria-hidden="true">${esc(initials())}</span>
-            <span><b>${esc(p.first_name ? `${p.first_name} ${p.last_name}`.trim() : S.me.email)}</b><span>Pilote : ${esc(ps.label.toLowerCase())}</span></span></button>
+            <span><b>${esc(p.first_name ? `${p.first_name} ${p.last_name}`.trim() : S.me.email)}</b><span>Pilote : ${esc(lcFirst(ps.label))}</span></span></button>
             <div role="menu" hidden><p class="menu-head">${esc(S.me.email)}</p>
               <a role="menuitem" href="#/reglages/profil">${icon("user")}Mon profil</a>
               <a role="menuitem" href="#/reglages/autorisations">${icon("sliders")}Autorisations</a>
@@ -1088,7 +1093,7 @@ function viewHome() {
     : "Tout avance sans toi. Tu seras prévenu par e-mail si un site te demande quelque chose.";
   const notices = [];
   if (verifyNotice()) notices.push(verifyNotice());
-  if (S.dash.brain_issue) notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon("alert")}</span><div><b>L'analyse des offres est en pause</b><p class="muted">${esc(S.dash.brain_issue)} ${S.dash.unscored ? `${plural(S.dash.unscored, "offre trouvée attend", "offres trouvées attendent")} et ` : "Les offres "}seront analysées automatiquement dès que le service répond de nouveau.</p></div></div>`);
+  if (S.dash.brain_issue && ps.key !== "nokey") notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon("alert")}</span><div><b>L'analyse des offres est en pause</b><p class="muted">${esc(S.dash.brain_issue)} ${S.dash.unscored ? `${plural(S.dash.unscored, "offre trouvée attend", "offres trouvées attendent")} et ` : "Les offres "}seront analysées automatiquement dès que le service répond de nouveau.</p></div></div>`);
   else if (S.dash.unscored) notices.push(`<div class="notice info"><span class="tile blue" aria-hidden="true">${icon("search")}</span><div><b>Analyse en cours</b><p class="muted">${plural(S.dash.unscored, "offre trouvée est", "offres trouvées sont")} en cours d'analyse. Les plus pertinentes apparaîtront ici.</p></div></div>`);
   const alreadyRunning = S.apps.some((x) => ["applying", "submitted", "uncertain", "prefilled"].includes(x.status));
   if (!store.get(consentKey()) && !alreadyRunning) notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon("sliders")}</span><div><b>Confirme ce que CandiPilot peut faire en ton nom</b><p class="muted">Mode d'envoi et limite par jour, à vérifier une fois.</p>
@@ -1144,11 +1149,11 @@ function viewHome() {
     : ps.key === "noext" ? `<a class="btn" href="#/reglages/extension">${icon("plug")}Relier l'extension</a><a class="btn ghost" href="#/candidatures">Voir mes candidatures</a>`
     : `<a class="btn" href="#/candidatures">Voir mes candidatures</a><button class="btn ghost" data-discover>${icon("search")}Chercher de nouvelles offres</button>`;
   const hero = `<section class="next" aria-labelledby="next-t"><div class="next-main">
-      <p class="next-kicker">${icon(first ? "bell" : "check", "ico-s")}${first ? `À toi de jouer${you.length > 1 ? `, ${you.length} en attente` : ""}` : isNew ? "Prochaine étape" : `Ton pilote : ${esc(ps.label.toLowerCase())}`}</p>
+      <p class="next-kicker">${icon(first ? "bell" : "check", "ico-s")}${first ? `À toi de jouer${you.length > 1 ? `, ${you.length} en attente` : ""}` : isNew ? "Prochaine étape" : `Ton pilote : ${esc(lcFirst(ps.label))}`}</p>
       <h2 id="next-t">${esc(nextTitle)}</h2><p class="next-meta">${nextMeta}</p><div class="row">${nextBtns}</div></div>
     <aside class="next-side" aria-label="Aujourd'hui"><p class="caption">Envoyées sur 24 h</p><p class="big">${sentDay}<small> / ${lim}</small></p>
       <div class="quota" role="progressbar" aria-label="Limite quotidienne" aria-valuemin="0" aria-valuemax="${lim}" aria-valuenow="${sentDay}"><span style="width:${Math.min(100, (sentDay / lim) * 100)}%"></span></div>
-      <div class="row"><span id="pilot-l">${S.me.paused ? "Pilote en pause" : `Pilote : ${esc(ps.label.toLowerCase())}`}</span>
+      <div class="row"><span id="pilot-l">${S.me.paused ? "Pilote en pause" : `Pilote : ${esc(lcFirst(ps.label))}`}</span>
         <span class="switch"><input type="checkbox" id="pilot" role="switch" ${S.me.paused ? "" : "checked"} aria-labelledby="pilot-l"><span></span></span></div></aside></section>`;
   $app.innerHTML = shell("accueil", `<header class="page-head greet"><img class="greet-photo" src="/assets/img/tableau-facade.webp" srcset="/assets/img/tableau-facade-720.webp 720w, /assets/img/tableau-facade.webp 1280w" sizes="(max-width: 900px) 100vw, 640px" width="1280" height="720" alt="" decoding="async"><div><h1>Bonjour ${esc(S.me.profile.first_name)}</h1><p>${status}</p></div></header>
     <div class="dash-journey">${journey()}</div>
@@ -1528,7 +1533,7 @@ async function viewOffers() {
 }
 
 // ================================================================ réglages
-const TABS = [["profil", "Profil et CV"], ["recherche", "Recherche"], ["autorisations", "Autorisations"], ["reponses", "Réponses mémorisées"], ["extension", "Extension"], ["suivi", "Suivi Google Sheet"], ["documents", "Documents"], ["donnees", "Compte et sécurité"]];
+const TABS = [["profil", "Profil et CV"], ["recherche", "Recherche"], ["autorisations", "Autorisations"], ["reponses", "Réponses mémorisées"], ["extension", "Extension"], ["suivi", "Suivi Google Sheet"], ["documents", "Documents"], ["cle", "Clé Claude"], ["donnees", "Compte et sécurité"]];
 const TAB_META = {
   profil: ["user", "Tes coordonnées, ton CV de référence et ta lettre type : ce que CandiPilot utilise pour remplir les formulaires."],
   recherche: ["search", "Les offres que CandiPilot doit chercher, et celles qu'il doit écarter."],
@@ -1537,6 +1542,7 @@ const TAB_META = {
   extension: ["plug", "L'extension Chrome qui dépose les candidatures depuis ton ordinateur."],
   suivi: ["list", "Une ligne par candidature confirmée dans ta propre Google Sheet."],
   documents: ["file", "Tous les CV, lettres et preuves d'envoi, à télécharger."],
+  cle: ["key", "Ta propre clé Anthropic : ta consommation de Claude est payée sur ton crédit."],
   donnees: ["shield", "Connexion, mot de passe, appareils connectés et tes données."],
 };
 const SITE_LEVELS = [["auto", "Envoi automatique"], ["prefill", "Rempli, envoyé par moi"], ["forbidden", "Ne jamais postuler"]];
@@ -1557,6 +1563,28 @@ function sessRow(x) {
   return `<li class="sess-row"><span class="tile ${x.current ? "green" : ""}" aria-hidden="true">${icon(x.kind === "extension" ? "plug" : "user", "ico-s")}</span>
     <span class="doc-main"><b>${name}</b><span class="caption">Connecté ${esc(when(x.created_at))}, dernière activité ${esc(when(x.last_seen))}</span></span>
     ${x.current ? `<span class="status sent">Session actuelle</span>` : `<button type="button" class="btn text" data-sess="${x.id}" data-sess-kind="${x.kind}">${x.kind === "extension" ? "Déconnecter l'extension" : "Déconnecter"}</button>`}</li>`;
+}
+
+// Clé Claude personnelle : enregistrée chiffrée, jamais réaffichée (seuls ses 4 derniers caractères).
+function claudeKeyBody() {
+  const k = S.me.claude_key || {};
+  if (!k.available) return `<section class="panel panel-pad stack"><p class="muted">Cette fonction n'est pas encore activée sur cette plateforme.</p></section>`;
+  const form = (label) => `<form id="ck" class="stack" novalidate autocomplete="off"><div class="field"><label class="label" for="ck-key">${k.set ? "Nouvelle clé" : "Ta clé Claude"}</label>
+      <input id="ck-key" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" required aria-describedby="ck-hint"><span class="caption" id="ck-hint">Elle est vérifiée auprès d'Anthropic, puis enregistrée chiffrée. Personne ne peut la relire, pas même toi.</span></div>
+      <p class="form-error" role="alert"></p><div><button class="btn">${label}</button></div></form>`;
+  if (k.set) return `<section class="panel panel-pad stack"><div class="row"><span class="status sent">Clé enregistrée</span><span class="caption" translate="no">sk-ant-${esc(k.hint)}</span></div>
+      <p class="muted">Tes analyses d'offres, tes CV, tes lettres et tes candidatures sont payés avec ta clé. Ta consommation se suit dans ta console Anthropic, page Facturation.</p>
+      <div class="row"><a class="btn text" href="https://platform.claude.com/settings/billing" target="_blank" rel="noopener">${icon("external")}Ouvrir ma console Anthropic</a></div></section>
+    <section class="section"><div class="section-head"><h2>Remplacer la clé</h2></div><div class="panel panel-pad">${form("Vérifier et remplacer")}</div></section>
+    <section class="section"><div class="section-head"><h2>Supprimer la clé</h2></div><div class="panel panel-pad stack"><p class="muted">${k.shared ? "Ton compte utilisera de nouveau la clé de la plateforme." : "Les analyses et les candidatures se mettent en pause jusqu'à ce que tu ajoutes une nouvelle clé."} Pour la désactiver complètement, supprime-la aussi dans ta console Anthropic.</p>
+      <div><button class="btn danger" type="button" id="ck-del">Supprimer ma clé</button></div></div></section>`;
+  return `<section class="panel panel-pad stack"><p class="muted">${k.shared ? "Sans clé, ton compte utilise celle de la plateforme. Avec ta clé, ta consommation est payée sur ton propre crédit Anthropic." : "CandiPilot utilise Claude pour analyser les offres, adapter ton CV, écrire tes lettres et déposer tes candidatures. Ajoute ta clé : c'est ton crédit Anthropic qui paie ta consommation."}</p>
+      ${form("Vérifier et enregistrer")}</section>
+    <section class="section"><div class="section-head"><h2>Créer ta clé (5 minutes)</h2></div><div class="panel panel-pad"><ol class="stack" style="padding-left:20px">
+      <li>Crée ton compte sur <a href="https://platform.claude.com" target="_blank" rel="noopener">platform.claude.com</a>.</li>
+      <li>Dans <b>Facturation</b>, achète un peu de crédit. Laisse la recharge automatique désactivée : ton crédit reste ton plafond.</li>
+      <li>Dans <b>Clés API</b>, crée une clé, copie-la, puis colle-la ici. Elle commence par « sk-ant- » et ne s'affiche qu'une fois.</li>
+      <li>Ne l'envoie jamais par message, à personne.</li></ol></div></section>`;
 }
 
 async function viewSettings(tab = "profil") {
@@ -1605,6 +1633,7 @@ async function viewSettings(tab = "profil") {
           <p class="form-error" role="alert"></p><div class="row"><button class="btn">Enregistrer</button></div></form></section>`,
     documents: () => `<section class="panel panel-pad stack"><h2>Tes documents</h2><p class="muted">Ton CV de référence, les CV adaptés et les lettres préparées pour chaque candidature, ainsi que les captures de confirmation d'envoi.</p>
       ${docs.length ? `<ul class="doc-list">${docs.map(docRow).join("")}</ul>` : `<p class="caption">Aucun document pour l'instant. Commence par <a href="#/reglages/profil">ajouter ton CV</a>.</p>`}</section>`,
+    cle: () => claudeKeyBody(),
     donnees: () => `<section class="section"><div class="section-head"><h2>Adresse de connexion</h2></div>
         <form id="f-email" class="panel panel-pad stack" novalidate><p class="muted">Tu te connectes avec <b>${esc(S.me.email)}</b>. Les alertes et les liens de mot de passe arrivent à cette adresse.</p>
           ${S.me.mail_enabled ? (S.me.email_verified ? `<p class="status sent" style="align-self:start">Adresse confirmée</p>`
@@ -1750,6 +1779,17 @@ async function viewSettings(tab = "profil") {
         toast(`${r.offers} offres et ${r.applications} candidatures effacées. Nouvelle recherche lancée.`); go("offres"); }
       catch (x) { toast(x.message, "error"); }
     });
+  });
+  const ck = document.getElementById("ck");
+  ck?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = ck.querySelector("#ck-key"), key = input.value.trim();
+    if (!key) return fieldError(ck, "Colle ta clé Claude.");
+    saved(ck, async () => { await api("/api/claude-key", { method: "PUT", body: { key } }); input.value = ""; setTimeout(() => viewSettings("cle"), 0); });
+  });
+  document.getElementById("ck-del")?.addEventListener("click", async (e) => {
+    if (!confirm("Supprimer ta clé Claude de CandiPilot ?")) return;
+    await busy(e.currentTarget, async () => { await api("/api/claude-key", { method: "DELETE" }); S.me = await api("/api/me"); toast("Clé supprimée."); viewSettings("cle"); });
   });
   document.getElementById("delete")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;

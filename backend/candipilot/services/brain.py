@@ -10,6 +10,7 @@ Sans clé API (ou en test), FakeBrain donne des réponses déterministes pour fa
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -25,7 +26,7 @@ class BrainUnavailable(RuntimeError):
     """Claude refuse toutes les requêtes (crédit épuisé, clé invalide, modèle inconnu) : inutile de réessayer tout de suite."""
 
     def __init__(self, cause: str, detail: str = ""):
-        self.cause = cause  # "credit" | "key" | "model"
+        self.cause = cause  # "credit" | "key" | "model" | "nokey" (compte sans clé Claude)
         super().__init__(f"{cause}: {detail}"[:300])
 
 
@@ -173,10 +174,11 @@ l'offre. Commence par la formule d'appel, termine par la formule de politesse et
 # ---------------------------------------------------------------- Claude
 
 class ClaudeBrain:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, api_key: str = ""):
         import anthropic
         self.s = settings
-        self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+        self.own_key = bool(api_key)
+        self.client = anthropic.Anthropic(api_key=api_key or settings.anthropic_api_key)
 
     _down: tuple[float, str] = (0.0, "")
     _no_forced_tool: set = set()   # modèles qui refusent tool_choice « tool » (appris au premier refus)   # (jusqu'à quand, cause) : évite de solliciter l'API quand elle refuse tout
@@ -350,9 +352,12 @@ class FakeBrain:
 
 
 _brain: Brain | None = None
+_override = False
+_user_brains: dict[str, "ClaudeBrain"] = {}
 
 
 def get_brain() -> Brain:
+    """Cerveau de la plateforme (clé ANTHROPIC_API_KEY)."""
     global _brain
     if _brain is None:
         s = get_settings()
@@ -361,8 +366,29 @@ def get_brain() -> Brain:
 
 
 def set_brain(b: Brain | None) -> None:
-    global _brain
-    _brain = b
+    """Tests : impose un cerveau pour tous les comptes (None : retour au fonctionnement normal)."""
+    global _brain, _override
+    _brain, _override = b, b is not None
+
+
+def brain_for(user) -> Brain:
+    """Cerveau d'un compte : sa clé Claude personnelle s'il en a une (c'est lui qui paie), sinon celle de la
+    plateforme si elle lui est ouverte, sinon BrainUnavailable("nokey") : tout attend qu'il ajoute sa clé."""
+    from . import userkeys
+    s = get_settings()
+    if _override or s.fake_llm:
+        return get_brain()
+    key = userkeys.user_key(user)
+    if key:
+        h = hashlib.sha256(key.encode()).hexdigest()
+        if h not in _user_brains:
+            if len(_user_brains) > 200:
+                _user_brains.clear()
+            _user_brains[h] = ClaudeBrain(s, api_key=key)
+        return _user_brains[h]
+    if user is not None and not userkeys.may_use_shared(user):
+        raise BrainUnavailable("nokey", "aucune clé Claude pour ce compte")
+    return get_brain()
 
 
 # ================================================================ mode « écran » (computer use)

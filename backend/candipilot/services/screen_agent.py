@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ..models import AppStatus, Application, User, now
 from . import agent, pipeline, sites, usage
 from .agent import MAX_ATTEMPT, _need_user, _stop, sent_today
-from .brain import COMPUTER_MEMBERS, get_brain
+from .brain import COMPUTER_MEMBERS, brain_for
 from .sites import SiteLevel
 
 MAX_TURNS = 40          # tours de conversation au plus par tentative
@@ -157,7 +157,7 @@ def step(db: Session, user: User, app: Application, payload: dict) -> dict:
         return _stop(app, "failed", app.error, keep_tab=True)
 
     with usage.track(db, user.id, "screen", application_id=app.id):
-        blocks = get_brain().screen_turn(_prune(msgs), {**payload, "candidate": pipeline.candidate_dict(user), "submit_allowed": allowed})
+        blocks = brain_for(user).screen_turn(_prune(msgs), {**payload, "candidate": pipeline.candidate_dict(user), "submit_allowed": allowed})
     msgs.append({"role": "assistant", "content": blocks})
     app.agent_session = session
     thought = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()

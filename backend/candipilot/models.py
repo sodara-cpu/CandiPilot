@@ -64,6 +64,8 @@ class User(Base):
     tracker_secret: Mapped[str] = mapped_column(String(64), default="")
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     lang: Mapped[str] = mapped_column(String(5), default="fr")          # langue de l'interface et des e-mails
+    anthropic_key_enc: Mapped[str] = mapped_column(Text, default="")      # clé Claude personnelle, chiffrée (Fernet)
+    anthropic_key_hint: Mapped[str] = mapped_column(String(16), default="")  # 4 derniers caractères, pour l'affichage
 
     profile: Mapped["Profile"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
     preferences: Mapped["Preferences"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")

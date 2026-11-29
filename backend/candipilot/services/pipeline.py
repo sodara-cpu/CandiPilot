@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import (AppStatus, Application, Document, Event, Offer, SiteLevel, SubmitMode, User, now)
 from . import discovery, documents, notify, queue, sites, usage
-from .brain import BrainUnavailable, get_brain
+from .brain import BrainUnavailable, brain_for
 
 log = logging.getLogger("candipilot.pipeline")
 
@@ -91,14 +91,14 @@ MAX_NEW_PER_RUN = 80  # au-delà, les offres restantes reviennent à la recherch
 _terms_cache: dict[tuple, list[str]] = {}
 
 
-def search_terms(jobs: list[str]) -> list[str]:
+def search_terms(jobs: list[str], user: User | None = None) -> list[str]:
     """Métiers visés + intitulés équivalents (français et anglais) proposés par Claude, mis en cache.
     Si Claude ne répond pas, on garde les métiers tels que saisis : la recherche continue."""
     key = tuple(sorted(j.strip().lower() for j in jobs if j.strip()))
     if key not in _terms_cache:
         terms = list(key)
         try:
-            terms += [t.strip().lower() for t in get_brain().search_terms(list(key)) if t.strip()]
+            terms += [t.strip().lower() for t in brain_for(user).search_terms(list(key)) if t.strip()]
         except BrainUnavailable:
             raise   # la tâche attendra le retour de Claude plutôt que de trier avec des termes incomplets
         except Exception as e:  # noqa: BLE001
@@ -119,6 +119,13 @@ BRAIN_ISSUE_TEXT = {
 SERVICE_PAUSED = "Service momentanément indisponible"
 BRAIN_ISSUE_PUBLIC = (f"{SERVICE_PAUSED} : analyses et candidatures reprennent automatiquement dès son retour. "
                       "Rien n'est perdu, tu n'as rien à faire.")
+# Comptes qui paient avec leur propre clé Claude (ou qui doivent en ajouter une) : la cause les concerne, on la dit.
+NOKEY_TEXT = ("Ajoute ta clé Claude dans Réglages, rubrique « Clé Claude », pour lancer l'analyse des offres et les "
+              "candidatures. Rien n'est perdu : tout reprend dès qu'elle est enregistrée.")
+OWN_KEY_TEXT = {
+    "credit": "Ta clé Claude n'a plus de crédit : recharge-la dans ta console Anthropic. Tout reprend ensuite tout seul.",
+    "key": "Ta clé Claude est refusée par Anthropic : remplace-la dans Réglages, rubrique « Clé Claude ».",
+}
 
 
 def is_admin(user: User) -> bool:
@@ -129,6 +136,11 @@ def flag_brain_issue(db: Session, user_id: int, cause: str) -> None:
     """Un seul signalement par heure : journal (lu par le tableau de bord) et alerte aux exploitants."""
     since = now() - timedelta(hours=1)
     if db.scalar(select(Event.id).where(Event.user_id == user_id, Event.kind == "brain_issue", Event.created_at >= since)):
+        return
+    user = db.get(User, user_id)
+    own = bool(user and user.anthropic_key_enc)
+    if cause == "nokey" or (own and cause in OWN_KEY_TEXT):     # l'affaire du compte, pas de l'exploitant : pas d'alerte
+        journal(db, user_id, "brain_issue", NOKEY_TEXT if cause == "nokey" else OWN_KEY_TEXT[cause], cause=cause, own=own)
         return
     journal(db, user_id, "brain_issue", BRAIN_ISSUE_PUBLIC, cause=cause)
     detail = BRAIN_ISSUE_TEXT.get(cause, "Claude indisponible.")
@@ -148,6 +160,11 @@ def brain_issue(db: Session, user_id: int, admin: bool = False) -> str:
         return ""
     if db.scalar(select(Event.id).where(Event.user_id == user_id, Event.kind == "match", Event.id > last.id).limit(1)):
         return ""
+    data = last.data or {}
+    if data.get("cause") == "nokey":
+        return NOKEY_TEXT
+    if data.get("own") and data.get("cause") in OWN_KEY_TEXT:
+        return OWN_KEY_TEXT[data["cause"]]
     if admin:
         return "Exploitant : " + BRAIN_ISSUE_TEXT.get((last.data or {}).get("cause", ""), "Claude indisponible.")
     return BRAIN_ISSUE_PUBLIC
@@ -163,7 +180,7 @@ def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> 
     known |= {g.get("url") for g in gone if g.get("url")}
     stats: list[dict] = []
     with usage.track(db, user.id, "terms"):
-        terms = search_terms(prefs["jobs"])
+        terms = search_terms(prefs["jobs"], user)
     postings, errors = discovery.search_all(prefs, get_settings(), sources, terms, known, stats)
     new = 0
     for p in postings:
@@ -251,7 +268,7 @@ def run_match(db: Session, user: User, offer: Offer) -> Application | None:
     prefs = prefs_dict(user)
     reason = prefilter(prefs, offer)
     if not reason and offer.source != "manual" and prefs.get("jobs") \
-            and not discovery.title_matcher(search_terms(prefs["jobs"]))(offer.title):
+            and not discovery.title_matcher(search_terms(prefs["jobs"], user))(offer.title):
         reason = "Intitulé hors des métiers visés"
     if reason:
         offer.score, offer.score_reasons = 0, {"reasons": [], "gaps": [reason], "dealbreaker": reason}
@@ -260,7 +277,7 @@ def run_match(db: Session, user: User, offer: Offer) -> Application | None:
         queue.enqueue(db, "match", {"offer_id": offer.id}, user.id, dedupe_key=f"match:{offer.id}:later", delay_s=6 * 3600)
         return None
     with usage.track(db, user.id, "match", offer_id=offer.id):
-        res = get_brain().match(candidate_dict(user) | {"cv": (user.profile.cv_text if user.profile else "")[:6000]},
+        res = brain_for(user).match(candidate_dict(user) | {"cv": (user.profile.cv_text if user.profile else "")[:6000]},
                                 prefs, offer_dict(offer))
     offer.score = max(0, min(100, int(res.get("score", 0))))
     offer.score_reasons = {k: res.get(k) for k in ("reasons", "gaps", "dealbreaker")}
@@ -290,7 +307,7 @@ def run_prepare(db: Session, user: User, app: Application) -> None:
     if level == SiteLevel.forbidden:
         transition(db, app, AppStatus.skipped, f"Site interdit dans le registre : {sites.domain_of(offer.url)}")
         return
-    brain, cand, od = get_brain(), candidate_dict(user), offer_dict(offer)
+    brain, cand, od = brain_for(user), candidate_dict(user), offer_dict(offer)
     with usage.track(db, user.id, "cv", application_id=app.id):
         raw_cv = brain.tailor_cv(prof.cv_text, od)
     tailored, warnings = documents.guard_cv(raw_cv, prof.cv_text)

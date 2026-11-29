@@ -21,7 +21,12 @@ class Settings(BaseSettings):
     model_fast: str = Field("claude-haiku-5-5", alias="CANDIPILOT_MODEL_FAST")    # matching (volume)
     model_smart: str = Field("claude-sonnet-5-5", alias="CANDIPILOT_MODEL_SMART")  # CV, lettre, agent en secours
     model_agent: str = Field("claude-haiku-5-5", alias="CANDIPILOT_MODEL_AGENT")   # agent texte : premier essai
-    prices: str = Field("", alias="CANDIPILOT_PRICES")   # surcharge des tarifs, ex. « haiku=0.10/0.50,sonnet=2/10 »
+    prices: str = Field("", alias="CANDIPILOT_PRICES")
+    # Clés Claude personnelles : chiffrées avec ce secret (sans lui, la fonction est désactivée).
+    secret_key: str = Field("", alias="CANDIPILOT_SECRET_KEY")
+    # Qui peut utiliser la clé de la plateforme (ANTHROPIC_API_KEY) : « admins » (exploitants seulement ; les autres
+    # comptes ajoutent leur propre clé) ou « all » (tout le monde). Sans exploitant déclaré : tout le monde.
+    shared_key: str = Field("admins", alias="CANDIPILOT_SHARED_KEY")   # surcharge des tarifs, ex. « haiku=0.10/0.50,sonnet=2/10 »
 
     # Sources d'offres (API officielles).
     france_travail_client_id: str = Field("", alias="FRANCE_TRAVAIL_CLIENT_ID")
