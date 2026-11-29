@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     # Notifications.
     brevo_api_key: str = Field("", alias="CANDIPILOT_BREVO_API_KEY")
     mail_from: str = Field("CandiPilot <no-reply@candipilot.app>", alias="CANDIPILOT_MAIL_FROM")
+    admin_emails: str = Field("", alias="CANDIPILOT_ADMIN_EMAILS")   # exploitants : voient les causes techniques, reçoivent les alertes
     telegram_bot_token: str = Field("", alias="CANDIPILOT_TELEGRAM_BOT_TOKEN")
     n8n_webhook_url: str = Field("", alias="CANDIPILOT_N8N_WEBHOOK_URL")
     # Mode « relève » : n8n (par exemple sur le Mac, non joignable depuis Internet) vient chercher les

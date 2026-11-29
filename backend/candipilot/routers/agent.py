@@ -97,8 +97,8 @@ def screen(body: ScreenIn, db: Session = Depends(get_db, scope="function"), user
             return {"actions": [], "stop": False, "switch": "text", "status": "applying", "message": "Bascule en mode texte."}
         pipeline.flag_brain_issue(db, user.id, e.cause)   # crédit ou clé : on rend la main sans compter d'échec
         a.agent_session = None
-        pipeline.transition(db, a, pipeline.AppStatus.queued, "Claude indisponible : reprise automatique plus tard")
-        return {"actions": [], "stop": True, "status": "queued", "message": "Claude est indisponible : la candidature reprendra plus tard."}
+        pipeline.transition(db, a, pipeline.AppStatus.queued, f"{pipeline.SERVICE_PAUSED} : reprise automatique plus tard")
+        return {"actions": [], "stop": True, "status": "queued", "message": f"{pipeline.SERVICE_PAUSED} : la candidature reprendra plus tard."}
 
 
 class AbortIn(BaseModel):

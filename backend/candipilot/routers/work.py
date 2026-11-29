@@ -178,7 +178,7 @@ def dashboard(db: Session = Depends(get_db, scope="function"), user: User = Depe
             "applications": {s.value: counts.get(s, 0) for s in AppStatus},
             "sent_last_24h": agent.sent_today(db, user.id), "daily_limit": user.daily_limit, "paused": user.paused,
             "to_do": [_app(a) for a in agent.open_for_user(db, user)],
-            "brain_issue": pipeline.brain_issue(db, user.id),
+            "brain_issue": pipeline.brain_issue(db, user.id, pipeline.is_admin(user)),
             "unscored": db.scalar(select(func.count(Offer.id)).where(Offer.user_id == user.id, Offer.score.is_(None))) or 0,
             "relevant": db.scalar(select(func.count(Offer.id)).where(
                 Offer.user_id == user.id, Offer.score >= (user.preferences.min_score if user.preferences else 70))) or 0,

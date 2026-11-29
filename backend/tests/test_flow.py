@@ -215,7 +215,8 @@ def test_claude_sans_credit_reporte_et_informe(client, monkeypatch, fake_sources
     try:
         _discover(client, monkeypatch, fake_sources)
         d = client.get("/api/dashboard").json()
-        assert d["unscored"] == 1 and "crédit" in d["brain_issue"]
+        assert d["unscored"] == 1 and "momentanément indisponible" in d["brain_issue"]
+        assert "crédit" not in d["brain_issue"].lower() and "claude" not in d["brain_issue"].lower()   # rien de technique pour l'utilisateur
     finally:
         brain.set_brain(None)
     from candipilot.db import SessionLocal
@@ -643,4 +644,10 @@ def test_credit_epuise_plus_d_onglets_ouverts_en_boucle(client, sent, monkeypatc
         brain.set_brain(None)
     assert r["status"] == "queued" and r["stop"]
     assert client.get("/api/agent/next?v=3.0.1", headers=ext).json()["job"] is None
-    assert "crédit" in client.get("/api/dashboard").json()["brain_issue"]
+    issue = client.get("/api/dashboard").json()["brain_issue"]
+    assert "momentanément indisponible" in issue and "crédit" not in issue.lower()
+    a = client.get(f"/api/applications/{aid}").json()
+    assert not any("claude" in e["message"].lower() or "crédit" in e["message"].lower() for e in a["events"])
+    from candipilot.config import get_settings
+    monkeypatch.setattr(get_settings(), "admin_emails", "credit2@test.fr")          # l'exploitant, lui, voit la cause
+    assert "Crédit Anthropic épuisé" in client.get("/api/dashboard").json()["brain_issue"]

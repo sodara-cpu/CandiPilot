@@ -138,7 +138,7 @@ def brain_resting(db: Session, user: User) -> bool:
     if not pipeline.brain_issue(db, user.id):
         return False
     return bool(db.scalar(select(Event.id).where(Event.user_id == user.id, Event.kind == "status",
-                                                Event.message.like("Claude indisponible%"),
+                                                or_(Event.message.like(f"{pipeline.SERVICE_PAUSED}%"), Event.message.like("Claude indisponible%")),
                                                 Event.created_at >= now() - BRAIN_REST).limit(1)))
 
 
