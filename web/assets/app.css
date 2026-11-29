@@ -857,3 +857,19 @@ li.pickable > details > summary.item { padding-left: 46px; }
 .dash-main, .dash-main > * { min-width: 0; }
 .toolbar { flex-wrap: wrap; }
 .toolbar > .with-icon { flex: 1 1 220px; min-width: 0; }
+
+/* sources d'offres : une ligne par source, le nombre à droite, une pastille pour l'état */
+.src-rows { list-style: none; margin: 0; display: grid; gap: 2px; }
+.src-rows li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.src-rows li:last-child { border-bottom: 0; }
+.src-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line-2); transform: translateY(-1px); }
+.src-dot.ok { background: var(--ok); } .src-dot.warn { background: #C7861D; } .src-dot.bad { background: var(--bad); }
+.src-name { font-weight: 600; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.src-name small { display: block; font-weight: 400; font: var(--t-caption); color: var(--you); white-space: normal; }
+.src-n { font: var(--t-caption); color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.src-off { padding: 0 var(--s5) var(--s4); color: var(--ink-3); }
+/* réglages actifs : métiers en étiquettes */
+.set-jobs { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: var(--s3); }
+.mini-tag { display: inline-flex; padding: 3px 9px; border-radius: 999px; background: var(--surface-2); color: var(--ink); font: var(--t-caption); font-size: 12.5px; }
+.set-link { color: var(--action); text-decoration: none; }
+.set-link:hover { text-decoration: underline; }

@@ -804,13 +804,13 @@ function viewHome() {
 
   const side = `
     ${sourcesPanel()}
-    <section class="panel" aria-labelledby="h-set"><div class="panel-head"><h2 id="h-set" style="font-size:16px">Réglages actifs</h2></div>
-      <dl class="kv compact panel-pad"><div><dt>Métiers</dt><dd>${esc(pr.jobs.join(", ") || "Aucun")}</dd></div>
+    <section class="panel" aria-labelledby="h-set"><div class="panel-head"><h2 id="h-set" style="font-size:16px">Réglages actifs</h2><a class="btn text" href="#/reglages/recherche">Modifier</a></div>
+      <div class="panel-pad set-jobs">${pr.jobs.length ? pr.jobs.map((j) => `<span class="mini-tag">${esc(j)}</span>`).join("") : `<span class="caption">Aucun métier</span>`}</div>
+      <dl class="kv compact panel-pad" style="padding-top:0">
         <div><dt>Lieux</dt><dd>${esc(pr.locations.join(", ") || "Partout")}</dd></div>
         <div><dt>Contrats</dt><dd>${esc(pr.contracts.map((c) => (CONTRACTS.find((x) => x[0] === c) || [c, c])[1]).join(", ") || "Tous")}</dd></div>
         <div><dt>Exigence</dt><dd>${esc((LEVELS_OF_FIT.find((l) => l[0] === Number(pr.min_score)) || [0, "Personnalisée"])[1])}</dd></div>
-        <div><dt>Envoi</dt><dd>${S.me.submit_mode === "validate" ? "À ton signal" : "Automatique"}, ${S.me.daily_limit} par jour au plus</dd></div></dl>
-      <div class="set-links"><a class="btn text" href="#/reglages/recherche">Modifier la recherche</a><a class="btn text" href="#/reglages/autorisations">Modifier l'envoi</a></div></section>`;
+        <div><dt>Envoi</dt><dd><a href="#/reglages/autorisations" class="set-link">${S.me.submit_mode === "validate" ? "À ton signal" : "Automatique"}, ${S.me.daily_limit} par jour</a></dd></div></dl></section>`;
 
   const first = you[0], sentDay = S.dash.sent_last_24h, lim = S.me.daily_limit, ready = S.dash.applications?.awaiting_validation || 0;
   const nextTitle = first ? ({ login: `Saisis ton mot de passe sur ${host(first.offer.url)}`, captcha: `Une vérification t'attend sur ${host(first.offer.url)}`,
@@ -882,12 +882,20 @@ function journey() {
 
 // Dernière recherche et état de chaque source : configurée, en panne (avec la raison), ou pas encore branchée.
 function sourcesPanel() {
-  const ls = S.dash.last_search;
-  const tone = { ok: "sent", partial: "you", error: "you", absent: "off" }, label = { ok: "Active", partial: "Partielle", error: "En panne", absent: "Non branchée" };
-  return `<section class="panel" aria-labelledby="h-src"><div class="panel-head"><h2 id="h-src" style="font-size:16px">Sources d'offres</h2>${S.dash.search_running ? `<span class="caption">Recherche en cours…</span>` : ""}</div>
-    ${ls ? `<p class="caption panel-pad" style="padding-bottom:0">Dernière recherche ${when(ls.at)} : ${plural(ls.found, "offre pertinente lue", "offres pertinentes lues")}, ${plural(ls.new, "nouvelle", "nouvelles")}.</p>
-      <ul class="src-list panel-pad">${ls.sources.map((x) => `<li><span><b>${esc(x.name)}</b>${x.detail ? `<span class="caption">${esc(x.detail)}</span>` : ""}</span>
-        <span class="status ${tone[x.status] || "off"}">${label[x.status] || x.status}${x.status === "ok" || x.status === "partial" ? ` (${x.found})` : ""}</span></li>`).join("")}</ul>`
+  // Ce qui compte : d'où viennent les offres et combien. Les sources non branchées tiennent sur une ligne, les incidents sont dits clairement.
+  const ls = S.dash.last_search, fmt = (n) => (n || 0).toLocaleString("fr-FR");
+  const SHORT = { "Groupe BPCE (Natixis, Banque Populaire, Caisse d'Epargne)": "Groupe BPCE" };
+  const state = S.dash.search_running ? (S.dash.brain_issue ? "En attente du service" : "Recherche en cours…") : ls ? `${when(ls.at)}` : "";
+  const live = (ls?.sources || []).filter((x) => x.status !== "absent").sort((a, b) => (b.found || 0) - (a.found || 0));
+  const off = (ls?.sources || []).filter((x) => x.status === "absent").map((x) => x.name);
+  const dot = { ok: "ok", partial: "warn", error: "bad" };
+  const detail = (x) => x.status === "partial" ? x.detail.replace("site(s) sur", "sites sur").replace(/^1 sites sur (\d+) n'ont/, "1 site sur $1 n'a") : x.status === "error" ? x.detail : "";
+  return `<section class="panel" aria-labelledby="h-src"><div class="panel-head"><h2 id="h-src" style="font-size:16px">Sources d'offres</h2>${state ? `<span class="caption">${esc(state)}</span>` : ""}</div>
+    ${ls ? `<p class="caption panel-pad" style="padding-bottom:0">Dernière recherche : <b>${fmt(ls.found)}</b> ${ls.found > 1 ? "offres trouvées" : "offre trouvée"}, dont <b>${fmt(ls.new)}</b> ${ls.new > 1 ? "nouvelles" : "nouvelle"}.</p>
+      <ul class="src-rows panel-pad">${live.map((x) => `<li><span class="src-dot ${dot[x.status] || ""}" aria-hidden="true"></span>
+          <span class="src-name" title="${esc(x.name)}">${esc(SHORT[x.name] || x.name)}${detail(x) ? `<small>${esc(detail(x))}</small>` : ""}</span>
+          <span class="src-n">${x.status === "error" ? "en panne" : `${fmt(x.found)} ${x.found > 1 ? "offres" : "offre"}`}</span></li>`).join("")}</ul>
+      ${off.length ? `<p class="caption src-off">Non branchées : ${esc(off.join(", "))}.</p>` : ""}`
       : `<p class="caption panel-pad">Aucune recherche pour l'instant.</p>`}</section>`;
 }
 
