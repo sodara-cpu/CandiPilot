@@ -110,7 +110,7 @@ def search_terms(jobs: list[str]) -> list[str]:
 
 
 BRAIN_ISSUE_TEXT = {
-    "credit": "Le compte Claude qui analyse les offres n'a plus de crédit.",
+    "credit": "Le compte Claude n'a plus de crédit : analyses et candidatures sont en pause. Elles reprennent seules dès que le crédit est rechargé.",
     "key": "La clé Claude qui analyse les offres est refusée.",
     "model": "Le modèle Claude configuré n'est pas disponible.",
 }

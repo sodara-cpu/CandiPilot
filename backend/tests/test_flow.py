@@ -625,3 +625,22 @@ def test_tentative_abandonnee_relancee_des_que_l_extension_est_libre(client, sen
     ext, aid = _screen_job(client, monkeypatch, fake_sources, "libre@test.fr")
     job = client.get("/api/agent/next?v=3.0.0", headers=ext).json()["job"]
     assert job and job["application_id"] == aid
+
+
+def test_credit_epuise_plus_d_onglets_ouverts_en_boucle(client, sent, monkeypatch, fake_sources):
+    """Crédit épuisé pendant les dépôts : l'extension ne reçoit plus de candidature (pas d'onglets ouverts et fermés
+    en boucle) jusqu'au prochain essai, 15 minutes plus tard."""
+    from candipilot.services import brain
+    ext, aid = _screen_job(client, monkeypatch, fake_sources, "credit2@test.fr")
+
+    class Broke(brain.FakeBrain):
+        def screen_turn(self, messages, payload):
+            raise brain.BrainUnavailable("credit", "credit balance is too low")
+    brain.set_brain(Broke())
+    try:
+        r = _turn(client, ext, aid, JOBPAGE)
+    finally:
+        brain.set_brain(None)
+    assert r["status"] == "queued" and r["stop"]
+    assert client.get("/api/agent/next?v=3.0.1", headers=ext).json()["job"] is None
+    assert "crédit" in client.get("/api/dashboard").json()["brain_issue"]

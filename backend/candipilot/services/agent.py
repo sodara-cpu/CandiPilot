@@ -129,11 +129,26 @@ def release_stale(db: Session, user: User, idle: bool = False) -> None:
             interrupt(db, user, app, "tentative précédente abandonnée" if idle else "plus de nouvelles de l'extension")
 
 
+BRAIN_REST = timedelta(minutes=15)
+
+
+def brain_resting(db: Session, user: User) -> bool:
+    """Claude a refusé (crédit épuisé, clé refusée) : l'extension n'ouvre plus d'onglets pour rien. Un seul essai
+    toutes les 15 minutes ; dès qu'il réussit (crédit rechargé), les candidatures reprennent d'elles-mêmes."""
+    if not pipeline.brain_issue(db, user.id):
+        return False
+    return bool(db.scalar(select(Event.id).where(Event.user_id == user.id, Event.kind == "status",
+                                                Event.message.like("Claude indisponible%"),
+                                                Event.created_at >= now() - BRAIN_REST).limit(1)))
+
+
 def next_job(db: Session, user: User, reads: bool = False) -> dict | None:
     """Prochaine tâche pour les mains : d'abord une candidature (reprises comprises), sinon une fiche à lire."""
     if user.paused:
         return None
     release_stale(db, user, idle=True)
+    if brain_resting(db, user):
+        return None
     if sent_today(db, user.id) >= (user.daily_limit or get_settings().default_daily_limit):
         return read_job(db, user) if reads else None
     app = db.scalar(select(Application).where(Application.user_id == user.id, Application.status == AppStatus.queued)
