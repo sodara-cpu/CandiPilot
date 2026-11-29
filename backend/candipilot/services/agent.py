@@ -161,14 +161,26 @@ def form_url(url: str) -> str:
     return url
 
 
+_TECH = re.compile(r"onglet|fen[êe]tre|piloter|je ne (parviens|réussis|trouve)|n'arrive pas|lien direct|me laisser reprendre|"
+                   r"bloqu|bouton|redirig|page (ne|n')|chargement|iframe|pop-?up|cliquer|ouvrir le formulaire", re.I)
+
+
+def technical(detail: str) -> bool:
+    """Blocage de l'agent (onglet, bouton, page) et non question de recrutement : rien à mémoriser."""
+    return bool(_TECH.search(detail or ""))
+
+
 def _need_user(db: Session, user: User, app: Application, reason: str, detail: str, url: str) -> dict:
+    if reason == "question" and technical(detail):
+        reason = "blocked"
     app.needs_user_reason, app.needs_user_detail = reason, detail[:1000]
     app.proof = {**app.proof, "resume_url": url}
     pipeline.transition(db, app, AppStatus.needs_user, f"Intervention requise : {reason}", detail=detail[:300])
     pipeline.notify_needs_user(db, user, app)
     return _stop(app, "needs_user", {"login": "Ton e-mail est saisi : entre ton mot de passe dans cet onglet. CandiPilot reprend tout seul.",
                                      "captcha": "Fais la vérification dans cet onglet. CandiPilot reprend tout seul.",
-                                     "question": f"Réponds à la question dans CandiPilot : {detail}"}.get(reason, detail),
+                                     "question": f"Réponds à la question dans CandiPilot : {detail}",
+                                     "blocked": f"Blocage : {detail}"}.get(reason, detail),
                  keep_tab=reason in ("login", "captcha"))
 
 
@@ -316,7 +328,8 @@ def _trim(snapshot: dict) -> dict:
 
 def resume(db: Session, user: User, app: Application, answer: str = "") -> None:
     """Après une intervention de l'utilisateur (connexion faite, CAPTCHA passé, question répondue)."""
-    if app.status == AppStatus.needs_user and app.needs_user_reason == "question" and answer.strip():
+    if app.status == AppStatus.needs_user and app.needs_user_reason == "question" and answer.strip() \
+            and not technical(app.needs_user_detail):
         p = user.profile
         p.answers = {**(p.answers or {}), app.needs_user_detail: answer.strip()}   # réutilisée ensuite
     if app.status in (AppStatus.needs_user, AppStatus.prefilled, AppStatus.uncertain, AppStatus.failed):

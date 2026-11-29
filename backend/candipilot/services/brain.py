@@ -133,7 +133,8 @@ Objectif : déposer la candidature du candidat à l'offre indiquée, avec ses do
 Règles absolues :
 - N'utilise QUE les informations du candidat fournies (profil, réponses préparées, lettre). N'invente jamais
   un fait (diplôme, expérience, salaire, nationalité, permis, handicap…). Si une question OBLIGATOIRE n'a pas
-  de réponse dans ces informations : next=need_user avec la question exacte.
+  de réponse dans ces informations : next=need_user avec la question exacte. Jamais de question technique
+  (onglet, bouton, lien) au candidat : essaie autre chose (capture), sinon next=give_up avec la raison.
 - Questions facultatives sensibles (genre, origine, handicap, données d'égalité des chances) : choisis
   « Je préfère ne pas répondre » si l'option existe, sinon laisse vide.
 - Ne remplis JAMAIS un champ de mot de passe. Page de connexion ou de création de compte : remplis le champ
@@ -396,6 +397,8 @@ Méthode : observe, fais une à quelques actions sûres, puis vérifie sur la ca
 - Remplis chaque champ avec les données du candidat fournies ci-dessous, mot pour mot. Clique dans le champ, puis tape.
 - N'invente rien : aucune expérience, diplôme, compétence, date ou réponse absente des données. Si une information
   obligatoire manque, report need_user avec une question précise.
+- need=question est réservé aux informations sur le candidat (diplôme, salaire, disponibilité…). Un blocage
+  technique (bouton introuvable, onglet, page qui ne charge pas) : report need_user, need=other, message clair.
 - Documents : outil upload_document (cv, et letter si un champ lettre existe).
 - Coche uniquement les consentements nécessaires au traitement de la candidature (pas la prospection).
 - Connexion demandée : tape l'e-mail du candidat s'il y a un champ, JAMAIS de mot de passe ; puis report need_user/login.

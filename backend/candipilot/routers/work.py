@@ -23,7 +23,8 @@ def _offer(o: Offer) -> dict:
 
 def _app(a: Application) -> dict:
     return {"id": a.id, "status": a.status.value, "offer": _offer(a.offer), "site_level": a.site_level,
-            "needs_user_reason": a.needs_user_reason, "needs_user_detail": a.needs_user_detail,
+            "needs_user_reason": "blocked" if a.needs_user_reason == "question" and agent.technical(a.needs_user_detail) else a.needs_user_reason,
+            "needs_user_detail": a.needs_user_detail,
             "tailored_cv_id": a.tailored_cv_id, "letter_id": a.letter_id, "cv_warnings": a.cv_warnings,
             "proof": {k: v for k, v in (a.proof or {}).items() if k != "resume_url"}, "error": a.error,
             "submitted_at": a.submitted_at.isoformat() if a.submitted_at else None, "updated_at": a.updated_at.isoformat()}

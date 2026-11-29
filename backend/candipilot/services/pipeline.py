@@ -299,6 +299,7 @@ def notify_needs_user(db: Session, user: User, app: Application) -> None:
     texts = {"login": f"{dom} demande une connexion pour ta candidature chez {o.company}. Ton e-mail est déjà saisi : "
                       f"il ne reste que ton mot de passe, dans l'onglet ouvert. La candidature reprend toute seule ensuite.",
              "captcha": f"Une vérification anti-robot bloque ta candidature chez {o.company}. Fais-la, je reprends ensuite.",
+             "blocked": f"Je suis bloqué sur la candidature {o.company} : {app.needs_user_detail} Tu peux réessayer ou écarter l'offre.",
              "question": f"Le formulaire {o.company} pose une question à laquelle je n'ai pas de réponse : « {app.needs_user_detail} »."}
     notify.send(db, user, "needs_user", f"CandiPilot : action requise ({o.company})",
                 texts.get(app.needs_user_reason, app.needs_user_detail or "Intervention requise."),

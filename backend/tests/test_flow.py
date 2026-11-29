@@ -566,3 +566,11 @@ def test_repartir_de_zero_garde_les_envois(client, sent, fake_sources):
         assert [a.status for a in db.query(Application).filter(Application.user_id == uid)] == [AppStatus.submitted]
         assert db.query(Offer).filter(Offer.user_id == uid).count() == 1
         assert db.query(Task).filter(Task.user_id == uid, Task.kind == "discover", Task.status == "queued").count() == 1
+
+
+def test_blocage_technique_pas_memorise():
+    """Un blocage de l'agent (onglet, bouton) n'est pas une question de recrutement : rien n'est mémorisé."""
+    from candipilot.services.agent import technical
+    assert technical("le bouton « Postuler » ouvre un autre onglet que je ne parviens pas à piloter")
+    assert not technical("Quelles sont vos prétentions salariales ?")
+    assert not technical("Êtes-vous autorisé à travailler en France ?")

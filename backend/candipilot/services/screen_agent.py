@@ -209,6 +209,8 @@ def _report(db: Session, user: User, app: Application, r: dict, payload: dict, u
                     "actions": pre, "watch_login": True}
         if need == "captcha":
             return _need_user(db, user, app, "captcha", msg or "Vérification anti-robot", url)
+        if need == "other":
+            return _need_user(db, user, app, "blocked", msg or r.get("question") or "Blocage sur la page", url)
         return _need_user(db, user, app, "question", r.get("question") or msg or "Information manquante", url)
     app.agent_session = None
     app.error = msg or "L'agent n'a pas trouvé comment postuler."

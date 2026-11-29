@@ -95,7 +95,7 @@ const GROUP = {
 };
 const GROUP_LABEL = { all: "Toutes", you: "À toi", run: "En cours", sent: "Envoyées", off: "Écartées" };
 function statusLabel(a) {
-  if (a.status === "needs_user") return { login: "Connexion requise", captcha: "Vérification requise", question: "Question" }[a.needs_user_reason] || "Intervention";
+  if (a.status === "needs_user") return { login: "Connexion requise", captcha: "Vérification requise", question: "Question", blocked: "Bloquée" }[a.needs_user_reason] || "Intervention";
   return { matched: "Retenue", preparing: "Préparation", queued: "Prête à partir", applying: "Envoi en cours", prefilled: "À envoyer par toi",
            awaiting_validation: "À valider", uncertain: "À vérifier", submitted: "Envoyée", failed: "Échec", skipped: "Écartée" }[a.status] || a.status;
 }
@@ -550,7 +550,7 @@ function viewStart(step = firstStep()) {
 function todoItem(a) {
   const o = a.offer, where = host(o.url), contact = S.me.profile.contact_email;
   const head = (ico, kind) => `<p class="todo-kind">${icon(ico, "ico-s")}${kind}</p><p class="todo-title"><a href="#/candidatures/${a.id}"><b>${esc(o.company)}</b></a> <span>${esc(o.title)}</span></p>`;
-  const tileOf = { question: ["question", "amber"], login: ["key", "amber"], captcha: ["alert", "amber"] }[a.needs_user_reason]
+  const tileOf = { question: ["question", "amber"], blocked: ["alert", "amber"], login: ["key", "amber"], captcha: ["alert", "amber"] }[a.needs_user_reason]
     || { prefilled: ["send", "amber"], uncertain: ["alert", "amber"], awaiting_validation: ["file", ""] }[a.status] || ["file", ""];
   const wrap = (inner, calm) => `<article class="todo ${calm ? "calm" : ""}" id="todo-${a.id}" aria-label="${esc(o.company)}"><span class="tile ${tileOf[1]}" aria-hidden="true">${icon(tileOf[0])}</span><div class="todo-body">${inner}</div></article>`;
   if (a.status === "needs_user" && a.needs_user_reason === "question") {
@@ -559,6 +559,12 @@ function todoItem(a) {
         <input id="ans-${a.id}" type="text" name="answer" aria-describedby="ans-h-${a.id}"><span class="hint" id="ans-h-${a.id}">Ta réponse est gardée : cette question ne te sera plus posée.</span></div>
         <p class="form-error" role="alert"></p>
         <div class="row"><button class="btn">Enregistrer et reprendre</button><button class="btn text" type="button" data-act="skip" data-id="${a.id}">Écarter l'offre</button></div></form>`);
+  }
+  if (a.status === "needs_user" && a.needs_user_reason === "blocked") {
+    return wrap(`${head("alert", `Blocage sur ${esc(where)}`)}
+      <p class="why">${esc(a.needs_user_detail)}</p>
+      <p class="caption">Rien à répondre : réessaie (l'extension 3.0 voit la page et suit les nouveaux onglets) ou écarte l'offre.</p>
+      <div class="row"><button class="btn secondary" data-act="resume" data-id="${a.id}">Réessayer</button><button class="btn text" data-act="skip" data-id="${a.id}">Écarter l'offre</button></div>`);
   }
   if (a.status === "needs_user") {
     const login = a.needs_user_reason === "login";
@@ -680,7 +686,7 @@ function viewHome() {
 
   const first = you[0], sentDay = S.dash.sent_last_24h, lim = S.me.daily_limit;
   const nextTitle = first ? ({ login: `Saisis ton mot de passe sur ${host(first.offer.url)}`, captcha: `Une vérification t'attend sur ${host(first.offer.url)}`,
-      question: `${first.offer.company} te pose une question` }[first.needs_user_reason]
+      question: `${first.offer.company} te pose une question`, blocked: `Candidature bloquée chez ${first.offer.company}` }[first.needs_user_reason]
       || { prefilled: `Le formulaire ${first.offer.company} est prêt à partir`, uncertain: `Vérifie l'envoi chez ${first.offer.company}`,
            awaiting_validation: `Valide ta candidature chez ${first.offer.company}` }[first.status] || first.offer.company)
     : isNew ? "Lance ta première recherche" : ps.key === "noext" ? "Ouvre Chrome pour envoyer tes candidatures" : S.me.paused ? "Le pilote est en pause"
