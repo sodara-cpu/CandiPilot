@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from .config import get_settings
 from .db import SessionLocal
-from .models import Application, Event, Offer, Task, User, now
+from .models import Application, AppStatus, Event, Offer, Task, User, now
 from .services import pipeline, queue
 from .services.brain import BrainUnavailable
 
@@ -88,6 +88,17 @@ def schedule_discovery(db) -> None:
     db.commit()
 
 
+def resume_matched(db) -> int:
+    """Candidatures retenues dont la préparation s'est perdue (tâche échouée, redémarrage) : on la relance."""
+    n = 0
+    for app_id, user_id in db.execute(select(Application.id, Application.user_id)
+                                      .where(Application.status == AppStatus.matched)).all():
+        t = queue.enqueue(db, "prepare", {"application_id": app_id}, user_id, dedupe_key=f"prepare:{app_id}")
+        n += 1 if t is not None and t.status == "queued" and t.attempts == 0 else 0
+    db.commit()
+    return n
+
+
 def main() -> None:
     s = get_settings()
     log.info("worker démarré (cerveau %s)", "simulé" if s.use_fake_llm else "Claude")
@@ -109,6 +120,7 @@ def main() -> None:
                 if s.internal_scheduler:
                     schedule_discovery(db)
                 queue.release_stuck(db)
+                resume_matched(db)
                 last_sched = time.time()
             busy = run_once(db)
         if not busy:
