@@ -753,7 +753,9 @@ function journey() {
     { key: "encours", label: "En cours", ok: done > 0 && !live, n: live, sub: a.needs_user || a.prefilled || a.uncertain ? `${(a.needs_user || 0) + (a.prefilled || 0) + (a.uncertain || 0)} à toi` : "dépôt par l'extension", href: "#/candidatures", g: live && (a.needs_user || a.prefilled || a.uncertain) ? "you" : "run" },
     { key: "confirmees", label: "Confirmées", ok: done > 0, n: done, sub: done ? "avec preuve d'envoi" : "aucune pour l'instant", href: "#/candidatures", g: "sent" },
   ];
-  const now = steps.findIndex((x) => !x.ok);
+  // Étape en cours : la première à faire ; sinon là où se trouve le travail (signal attendu, dépôts en cours).
+  let now = steps.findIndex((x) => !x.ok);
+  if (now < 0) now = a.awaiting_validation || (ready && !live) ? 3 : live ? 4 : -1;
   return `<nav aria-label="Ton parcours"><ol class="journey glass">${steps.map((x, i) => {
     const state = i === now ? "now" : x.ok ? "done" : "todo";
     return `<li data-state="${state}"><a href="${x.href}" ${x.og ? `data-og-link="${x.og}"` : ""} ${x.g ? `data-g-link="${x.g}"` : ""} ${state === "now" ? 'aria-current="step"' : ""}>
