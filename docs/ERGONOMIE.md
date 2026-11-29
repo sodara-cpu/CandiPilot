@@ -1,0 +1,69 @@
+# Ergonomie et design : changements de novembre 2026
+
+Branche `ergonomie`, issue de `v2`. Frontend uniquement (`web/assets/app.js`, `web/assets/app.css`, `web/index.html`)
+et un outil de test (`tools/ui/flow.py`). Serveur, extension, API, données, modes et limites d'envoi : inchangés.
+
+## Diagnostic (constaté avec les données de démonstration de `tools/ui/serve.py`)
+
+| Constat | Effet pour l'utilisateur |
+|---|---|
+| Six compteurs « Ce qui a été fait », souvent à 0, en plus du quota dans le bandeau | On ne voit pas où l'on en est |
+| « Ta recherche » et « Ce que tu autorises » recopiaient les Réglages en deux cartes | Colonne de droite longue, peu utile |
+| Boutons principaux de la même couleur que le texte et les bandeaux (bleu nuit) | L'action principale ne ressort pas |
+| Vocabulaire variable : Pertinentes, Prête à partir, Envoyée, dossiers prêts ou en préparation | États difficiles à distinguer |
+| « Confirme ce que CandiPilot peut faire » réaffiché à un utilisateur configuré sur un nouveau navigateur | Bruit, doute |
+| `tools/ui/flow.py` cherchait « Valider l'envoi », renommé la veille | Parcours de test en échec |
+
+## Ce qui a changé
+
+1. **Couleur d'action cobalt** (`--action`, contraste 7,9:1 sur blanc) pour les boutons principaux et les liens
+   d'action ; le bleu nuit reste la structure. Confirmée = vert (étiquettes, tampon de preuve), à toi = ambre,
+   écartée = gris. Contour de focus visible partout.
+2. **Parcours en tête de l'accueil** : Profil, Critères, Offres retenues, Dossiers prêts, En cours, Confirmées.
+   Étapes faites en vert, étape en cours en cobalt, chiffres réels, chaque étape mène à la liste filtrée.
+   Remplace les six compteurs. Sur mobile, défilement horizontal centré sur l'étape en cours.
+3. **Accueil selon la situation** : pilote en pause (bouton « Reprendre le pilote »), service indisponible,
+   extension non connectée (bouton « Relier l'extension »), signal attendu (« Lancer les N candidatures »),
+   intervention, rien à faire. Une seule action principale par situation.
+4. **Réglages actifs** : une carte au lieu de deux (métiers, lieux, contrats, exigence, mode d'envoi et limite).
+5. **Vocabulaire unique**, aligné sur les états métier :
+
+   | État | Libellé |
+   |---|---|
+   | `matched` | Offre retenue |
+   | `preparing` | Dossier en préparation |
+   | `queued` | Dossier prêt |
+   | `awaiting_validation` | Attend ton signal |
+   | `applying` | Candidature en cours |
+   | `prefilled` | À envoyer par toi |
+   | `uncertain` | Envoi à vérifier |
+   | `submitted` | Confirmée |
+   | `failed` / `skipped` | Échec / Écartée |
+
+   Filtres : Offres « Retenues / En analyse / Écartées / Toutes », Candidatures « Toutes / À toi / En cours /
+   Confirmées / Écartées ».
+6. **Prérequis visibles au bon moment** : le lancement au signal prévient si l'extension n'est pas connectée.
+7. **Mobile** : bandeau de la prochaine action plus compact, quota et interrupteur sur une ligne.
+8. Le rappel « Confirme ce que CandiPilot peut faire » n'est plus affiché quand des candidatures sont déjà parties.
+
+## Hors chantier (modèle de données), à décider séparément
+
+- **Consentement gardé dans le navigateur** (`localStorage`) : un utilisateur configuré le revoit sur un autre
+  navigateur ou téléphone. Correction propre : enregistrer côté serveur la date de confirmation des autorisations
+  (colonne `users.consent_at` + migration). Non fait ici.
+
+## Vérifications
+
+- `pytest` : 30 tests passent. `tests/e2e_extension.py` : 6 scénarios dans Chrome passent (extension inchangée).
+- `tools/ui/flow.py` : inscription et démarrage, ajout d'annonce et lancement, recherche et fiche, modale,
+  réglages, menu du compte : tout passe, aucune erreur console.
+- `tools/ui/shoot.py` à 390 et 1440 px : aucune erreur console, aucun débordement horizontal.
+- Lighthouse (accueil, offres) : accessibilité 100, bonnes pratiques 100, performance 95.
+- Clavier : chaque élément du parcours, du bandeau et des cartes reçoit un contour de focus visible.
+- Aucune vraie candidature déposée.
+
+## Revenir à la version précédente
+
+- Avant fusion : ne rien faire, `v2` est intacte.
+- Après fusion : `git revert <commits de la branche ergonomie>` sur `v2`, puis Render › Manual Deploy.
+- Pour retirer seulement le nouveau style : supprimer le bloc « COUCHE REPÈRES » à la fin de `web/assets/app.css`.

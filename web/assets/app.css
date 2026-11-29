@@ -800,3 +800,4 @@ details.offer[open] > summary { border-bottom: 1px solid var(--line); }
 .journey b.j-word { font: 600 15px/1.9 var(--font); letter-spacing: 0; }
 .dash-journey { margin-bottom: var(--s5); }
 .set-links { display: flex; flex-wrap: wrap; gap: 0 var(--s2); padding: 0 var(--s4) var(--s4); }
+.set-links .btn { min-height: 36px; padding: 0 var(--s2); }
