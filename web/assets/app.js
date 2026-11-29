@@ -1255,7 +1255,7 @@ function viewApps() {
   const n = (g) => g === "all" ? S.apps.length : S.apps.filter((a) => GROUP[a.status] === g).length;
   const waiting = S.apps.filter((a) => a.status === "awaiting_validation").length;
   const lim = S.me.daily_limit;
-  $app.innerHTML = shell("candidatures", `<header class="page-head"><div><h1>Candidatures</h1><p>Chaque offre retenue pour toi, de la préparation à la preuve d'envoi.</p></div></header>
+  $app.innerHTML = shell("candidatures", `<header class="page-head greet"><img class="greet-photo" src="/assets/img/candidatures-dossiers.webp" style="object-position:60% 55%" width="800" height="452" alt="" decoding="async"><div><h1>Candidatures</h1><p>Chaque offre retenue pour toi, de la préparation à la preuve d'envoi.</p></div></header>
     ${waiting ? `<section class="launchbar" aria-labelledby="lb-t"><span class="tile amber" aria-hidden="true">${icon("send")}</span>
       <div><b id="lb-t">${waiting > 1 ? `${waiting} candidatures prêtes attendent ton signal` : "Une candidature prête attend ton signal"}</b>
         <span class="caption">CV et lettre sont prêts. L'extension les dépose ensuite, ${lim} par jour au plus.</span></div>
@@ -1373,9 +1373,9 @@ async function viewOffers() {
   const LABEL = { good: "Retenues", pending: "En analyse", out: "Écartées", all: "Toutes" };
   if (!LABEL[UI.offerGroup]) UI.offerGroup = "good";
   const count = (g) => (counts[g] ?? 0).toLocaleString(LOC());
-  $app.querySelector("main").innerHTML = `<header class="page-head"><div><h1>Offres</h1><p>Chaque offre trouvée est analysée face à ton profil : celles qui atteignent ton exigence sont retenues et deviennent des dossiers de candidature.</p></div>
-      ${S.dash.search_running && S.dash.brain_issue ? `<span class="status you" title="${esc(S.dash.brain_issue)}">Recherche en attente du service</span>`
-        : `<button class="btn" data-discover ${S.dash.search_running ? "disabled" : ""}>${icon("search")}${S.dash.search_running ? "Recherche en cours…" : "Chercher de nouvelles offres"}</button>`}</header>
+  $app.querySelector("main").innerHTML = `<header class="page-head greet"><img class="greet-photo" src="/assets/img/offres-fichier.webp" style="object-position:70% 35%" width="800" height="452" alt="" decoding="async"><div><h1>Offres</h1><p>Chaque offre trouvée est analysée face à ton profil : celles qui atteignent ton exigence sont retenues et deviennent des dossiers de candidature.</p>
+      <div class="greet-act">${S.dash.search_running && S.dash.brain_issue ? `<span class="status you" title="${esc(S.dash.brain_issue)}">Recherche en attente du service</span>`
+        : `<button class="btn" data-discover ${S.dash.search_running ? "disabled" : ""}>${icon("search")}${S.dash.search_running ? "Recherche en cours…" : "Chercher de nouvelles offres"}</button>`}</div></div></header>
     ${sourcesPanel(true)}
     <div class="offers-main">
     ${counts.all || UI.offerQuery ? `<div class="toolbar" role="search"><div class="with-icon">${icon("search")}<label class="sr-only" for="oq">Rechercher une offre</label><input id="oq" type="search" placeholder="Entreprise, poste, ville" value="${esc(UI.offerQuery)}"></div>
@@ -1632,7 +1632,7 @@ async function viewSettings(tab = "profil") {
       <section class="section"><div class="section-head"><h2>Supprimer mon compte</h2></div><div class="panel panel-pad stack"><p class="muted">Efface définitivement ton profil, tes documents, tes offres et l'historique de tes candidatures.</p>
         <div><button class="btn danger" type="button" id="delete">Supprimer mon compte</button></div></div></section>`,
   };
-  $app.innerHTML = shell("reglages", `<header class="page-head"><div><h1>Réglages</h1></div></header>
+  $app.innerHTML = shell("reglages", `<header class="page-head greet"><img class="greet-photo" src="/assets/img/reglages-instruments.webp" style="object-position:75% 40%" width="800" height="452" alt="" decoding="async"><div><h1>Réglages</h1><p>Ton profil, ta recherche, ce que CandiPilot peut faire en ton nom, et ton compte.</p></div></header>
     <div class="settings"><nav class="settings-nav" aria-label="Sections des réglages">${TABS.map(([t, l]) => `<a href="#/reglages/${t}" ${t === tab ? 'aria-current="page"' : ""}>${icon(TAB_META[t][0], "ico-s")}<span>${l}</span></a>`).join("")}</nav>
     <div class="stack-l" style="min-width:0"><header class="set-head"><span class="tile" aria-hidden="true">${icon(TAB_META[tab][0])}</span><div><h2>${TABS.find(([t]) => t === tab)[1]}</h2><p>${TAB_META[tab][1]}</p></div></header>${bodies[tab]()}</div></div>`);
   bindShell(); bindPilot(); bindActions();

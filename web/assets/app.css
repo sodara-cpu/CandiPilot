@@ -1165,3 +1165,6 @@ details.ideas[open] > summary { margin-bottom: var(--s2); }
 @media (max-width: 600px) { .mono.lg { width: 44px; height: 44px; font-size: 15px; border-radius: 13px; } }
 .rail-status .row { flex-wrap: wrap; row-gap: 4px; }
 .rail-status .status { white-space: normal; }
+/* en-têtes photographiques des pages de l'outil (même gabarit que le tableau de bord) */
+.greet-act { margin-top: var(--s4); }
+.page-head.greet h1 { margin: 0; }

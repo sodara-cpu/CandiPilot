@@ -1048,4 +1048,5 @@ window.I18N_EN = {
   "Sites carrières d'entreprises ({}) : {} site(s) sur {} n'ont pas répondu. Les offres des autres sources sont bien là.": "Company career sites ({}): {} of {} sites didn't respond. Jobs from the other sources are there.",
   "{} site(s) sur {} n'ont pas répondu.": "{} of {} sites didn't respond.",
   "Correspond au métier": "Matches the role",
+  "Ton profil, ta recherche, ce que CandiPilot peut faire en ton nom, et ton compte.": "Your profile, your search, what CandiPilot may do on your behalf, and your account.",
 };

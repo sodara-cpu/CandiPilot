@@ -81,6 +81,9 @@ Images générées avec ElevenLabs (modèle Seedream 5.5), converties en WebP et
 | `fin-toits(-960).webp` | Toits de Paris au petit matin | Dernier bandeau de la page d'accueil |
 | `connexion-cabinet.webp` | Cabinet haussmannien à l'aube | Colonne gauche de la connexion et de l'inscription |
 | `tableau-facade(-720).webp` | Façade de pierre en lumière rasante | En-tête « Bonjour » du tableau de bord |
+| `candidatures-dossiers.webp` | Dossiers en lin bleu nuit, onglets laiton, étagère blanche | En-tête de la page Candidatures |
+| `offres-fichier.webp` | Tiroir de fiches en chêne, loupe en laiton | En-tête de la page Offres |
+| `reglages-instruments.webp` | Compas, règle et cadran en laiton sur sous-main bleu nuit | En-tête des Réglages |
 
 Règles : toutes les images sont décoratives (`alt=""`), leurs dimensions sont déclarées, celles sous la ligne de
 flottaison sont chargées à la demande (`loading="lazy"`), et un voile ou un masque garantit le contraste du texte posé
