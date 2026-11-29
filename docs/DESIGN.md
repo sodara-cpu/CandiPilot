@@ -67,6 +67,26 @@ Ajoutée en fin de `app.css`, après étude de la finition de WeSkool (captures 
 - Une seule chorégraphie d'entrée (apparition décalée), désactivée si l'utilisateur réduit les animations.
 - Mesures après la couche : accueil performance 98, accessibilité 100 ; tableau de bord performance 97, accessibilité 100.
 
+### Couche « Photographie »
+
+Ajoutée en fin de `app.css`. Des natures mortes et des vues d'architecture dans la palette de la maison (papier blanc
+froid, encre bleu nuit, laiton), sans personne ni texte, pour donner de la matière sans détourner du produit.
+Images générées avec ElevenLabs (modèle Seedream 5.5), converties en WebP et rangées dans `web/assets/img/`.
+
+| Fichier | Sujet | Emplacement |
+|---|---|---|
+| `accueil-bureau(-600).webp` | Papier, enveloppe scellée, stylo et tampon en laiton | Page d'accueil, sous l'aperçu de l'interface |
+| `etape-1.webp` à `etape-4.webp` | Carnet, fiches triées, dossier préparé, enveloppe scellée | Les quatre étapes du fonctionnement |
+| `securite-cle(-960).webp` | Clé en laiton sur enveloppe, cuir bleu nuit | Bandeau nuit « Ce que tu autorises » |
+| `fin-toits(-960).webp` | Toits de Paris au petit matin | Dernier bandeau de la page d'accueil |
+| `connexion-cabinet.webp` | Cabinet haussmannien à l'aube | Colonne gauche de la connexion et de l'inscription |
+| `tableau-facade(-720).webp` | Façade de pierre en lumière rasante | En-tête « Bonjour » du tableau de bord |
+
+Règles : toutes les images sont décoratives (`alt=""`), leurs dimensions sont déclarées, celles sous la ligne de
+flottaison sont chargées à la demande (`loading="lazy"`), et un voile ou un masque garantit le contraste du texte posé
+dessus. Pour en ajouter une, garder le même registre (lumière naturelle, palette restreinte, aucun texte) et viser
+moins de 120 Ko.
+
 ## 4. Jetons (`web/assets/app.css`, bloc `:root`)
 
 Toute valeur visuelle passe par un jeton : un composant ne contient jamais de couleur ni de taille en dur.

@@ -372,6 +372,7 @@ function authFrame(mode, inner) {
   $app.innerHTML = `<div class="auth">
     <aside class="auth-aside">
       <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a>
+      <img class="auth-photo" src="/assets/img/connexion-cabinet.webp" width="780" height="1040" alt="" decoding="async">
       <div class="stack-l"><h2>${AUTH_HEAD[mode]}</h2>
         <ul class="facts-list">
           <li>${icon("shield")}<p><b>Ton mot de passe reste à toi</b><span>Celui des sites d'emploi n'est jamais saisi ni enregistré par CandiPilot.</span></p></li>
@@ -1145,7 +1146,7 @@ function viewHome() {
       <div class="quota" role="progressbar" aria-label="Limite quotidienne" aria-valuemin="0" aria-valuemax="${lim}" aria-valuenow="${sentDay}"><span style="width:${Math.min(100, (sentDay / lim) * 100)}%"></span></div>
       <div class="row"><span id="pilot-l">${S.me.paused ? "Pilote en pause" : `Pilote : ${esc(ps.label.toLowerCase())}`}</span>
         <span class="switch"><input type="checkbox" id="pilot" role="switch" ${S.me.paused ? "" : "checked"} aria-labelledby="pilot-l"><span></span></span></div></aside></section>`;
-  $app.innerHTML = shell("accueil", `<header class="page-head"><div><h1>Bonjour ${esc(S.me.profile.first_name)}</h1><p>${status}</p></div></header>
+  $app.innerHTML = shell("accueil", `<header class="page-head greet"><img class="greet-photo" src="/assets/img/tableau-facade.webp" srcset="/assets/img/tableau-facade-720.webp 720w, /assets/img/tableau-facade.webp 1280w" sizes="(max-width: 900px) 100vw, 640px" width="1280" height="720" alt="" decoding="async"><div><h1>Bonjour ${esc(S.me.profile.first_name)}</h1><p>${status}</p></div></header>
     <div class="dash-journey">${journey()}</div>
     <div class="dash"><div class="dash-main enter">${hero}${main}</div><aside class="dash-side enter" aria-label="Résumé">${side}</aside></div>`);
   $app.querySelector("[data-pilot-on]")?.addEventListener("click", () => { const sw = document.getElementById("pilot"); if (sw && !sw.checked) sw.click(); });
