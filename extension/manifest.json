@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CandiPilot",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Les mains de CandiPilot : ouvre les offres, exécute les actions décidées par Claude, s'arrête quand tu dois intervenir.",
   "permissions": [
     "storage",

@@ -116,7 +116,7 @@ const SOURCE = { france_travail: "France Travail", adzuna: "Adzuna (agrégateur)
 const onboarded = () => S.me && S.me.profile.has_cv && S.me.profile.first_name && S.me.preferences.jobs.length;
 const consentKey = () => `cp-consent-${S.me?.id}`;
 const hasExtension = () => !!document.documentElement.dataset.candipilotExtension;
-const EXT_MIN = [2, 2, 0];   // 2.2 : fenêtre dédiée, capture quand l'agent est perdu, éléments ARIA
+const EXT_MIN = [2, 2, 1];   // 2.2 : fenêtre dédiée, capture, éléments ARIA ; 2.2.1 : suite ouverte dans un nouvel onglet
 const extOutdated = () => { const v = (document.documentElement.dataset.candipilotExtension || "0").split(".").map(Number);
   for (let i = 0; i < 3; i++) { if ((v[i] || 0) !== EXT_MIN[i]) return (v[i] || 0) < EXT_MIN[i]; } return false; };
 const isTouch = () => matchMedia("(pointer: coarse)").matches;

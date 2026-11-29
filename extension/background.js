@@ -129,7 +129,7 @@ async function waitObstacleGone(tabId, appId) {
   return null;
 }
 
-async function drive(tab, job, files) {
+async function drive(tab, job, files) {   // `tab` peut changer : suite ouverte dans un nouvel onglet
   for (let i = 0; i < 40; i++) {
     await waitLoaded(tab.id);
     const s = await snap(tab.id);
@@ -139,7 +139,20 @@ async function drive(tab, job, files) {
       const s2 = shot ? { ...s, screenshot: shot.image, screenshot_w: shot.width } : { ...s, capabilities: [] };
       r = await api('/api/agent/step', { application_id: job.application_id, snapshot: s2 });
     }
-    if (r.actions?.length) await inPage(tab.id, (a, f) => window.__candipilot.run(a, f), [r.actions, files]);
+    if (r.actions?.length) {
+      const before = Date.now();
+      await inPage(tab.id, (a, f) => window.__candipilot.run(a, f), [r.actions, files]).catch((e) => {
+        if (!/Frame with ID|navigat|closed|No tab/i.test(String(e))) throw e;   // la page a changé pendant l'action : normal
+      });
+      // Le site a ouvert la suite dans un nouvel onglet (window.open, « Postuler » externe) : on continue dans celui-ci.
+      await sleep(1500);
+      const [child] = (await chrome.tabs.query({})).filter((t) => t.openerTabId === tab.id && t.id !== tab.id);
+      if (child && Date.now() - before < 60000) {
+        await chrome.tabs.remove(tab.id).catch(() => {});
+        tab = child;
+        await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+      }
+    }
     if (r.highlight) await inPage(tab.id, (id) => window.__candipilot.highlight(id), [r.highlight]);
     if (!r.stop) { await sleep(STEP_PAUSE_MS); continue; }
     if (r.status === 'submitted') {

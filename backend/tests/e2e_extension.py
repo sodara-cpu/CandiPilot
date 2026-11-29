@@ -43,6 +43,7 @@ LOGIN = """<html><body><h1>Connexion à votre espace candidat</h1>
 JOB3 = """<html><body style="margin:0"><div onclick="location='/apply'" style="position:fixed;top:0;left:0;width:100%;height:320px;
 background:#172A46;color:#fff;font:32px sans-serif;display:flex;align-items:center;justify-content:center;cursor:pointer">Je postule</div>
 <p style="margin-top:360px">Bouton sans lien ni rôle : seule une capture d'écran permet de le trouver.</p></body></html>"""
+JOB4 = """<html><body><h1>Analyste crédit</h1><button onclick="window.open('/apply')">Postuler</button></body></html>"""
 THANKS = "<html><body><h1>Thank you for applying to Acme!</h1><p>Your application has been received.</p></body></html>"
 
 
@@ -57,7 +58,7 @@ class Site(BaseHTTPRequestHandler):
         self.wfile.write(html.encode())
 
     def do_GET(self):
-        self._send({"/job": JOB, "/apply": FORM, "/merci": THANKS, "/job2": JOB2, "/login": LOGIN, "/job3": JOB3}.get(self.path, "introuvable"))
+        self._send({"/job": JOB, "/apply": FORM, "/merci": THANKS, "/job2": JOB2, "/login": LOGIN, "/job3": JOB3, "/job4": JOB4}.get(self.path, "introuvable"))
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -210,6 +211,31 @@ def main() -> int:
         assert any(d.get("vision") for d in steps), "aucune capture demandée"
         assert a["status"] == "submitted", f"statut final {a['status']} : {a.get('error')}"
         print("✓ bouton introuvable dans la page : capture analysée, clic aux coordonnées, candidature envoyée")
+
+        # Scénario 4 : « Postuler » ouvre le formulaire dans un nouvel onglet (window.open) : l'agent le suit.
+        received.clear()
+        c.post("/api/offers", json={"url": f"http://127.0.0.1:{SITE}/job4", "title": "Analyste financier crédit", "company": "Delmas",
+                                    "location": "Paris", "description": "Analyste financier"})
+        for _ in range(60):
+            a4 = [x for x in c.get("/api/applications").json() if x["offer"]["company"] == "Delmas"]
+            if a4 and a4[0]["status"] == "queued":
+                break
+            time.sleep(0.5)
+        aid = a4[0]["id"]
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                f"{tmp}/chrome", executable_path=os.environ.get("CHROME", "/usr/bin/google-chrome"), headless=True,
+                args=[f"--disable-extensions-except={ROOT / 'extension'}", f"--load-extension={ROOT / 'extension'}", "--no-sandbox"])
+            sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
+            sw.evaluate("() => { tick(); return 0; }")
+            for _ in range(120):
+                a = c.get(f"/api/applications/{aid}").json()
+                if a["status"] in ("submitted", "failed", "uncertain", "needs_user"):
+                    break
+                time.sleep(0.5)
+            ctx.close()
+        assert a["status"] == "submitted" and b"Camille" in received.get("raw", b""), f"statut final {a['status']}"
+        print("✓ formulaire ouvert dans un nouvel onglet : suivi par l'agent, candidature envoyée")
         return 0
     finally:
         for pr in procs:

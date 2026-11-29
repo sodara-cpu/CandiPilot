@@ -76,6 +76,7 @@
         const hit = document.elementFromPoint(a.x * k, a.y * k);
         const t = hit && (hit.closest('a, button, [role=button], label, input, select, [role=option], [role=checkbox]') || hit);
         if (!t) { done.push({ ...a, ok: false, error: 'rien à cet endroit' }); continue; }
+        const tl = t.closest('a[target]'); if (tl && tl.target !== '_self') tl.removeAttribute('target');
         t.click(); done.push({ ...a, ok: true, clicked: clean(t.innerText || t.value || t.tagName).slice(0, 80) }); continue;
       }
       const e = byId(a.target);
@@ -103,7 +104,12 @@
           const bin = Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0));
           const dt = new DataTransfer(); dt.items.add(new File([bin], f.name, { type: f.mime }));
           e.files = dt.files; e.dispatchEvent(new Event('change', { bubbles: true }));
-        } else if (a.type === 'click') e.click();
+        } else if (a.type === 'click') {
+          // Un lien « Postuler » qui s'ouvre dans un nouvel onglet est suivi dans l'onglet courant : l'agent reste sur la page.
+          const link = e.closest('a[target]');
+          if (link && link.target !== '_self') link.removeAttribute('target');
+          e.click();
+        }
         done.push({ ...a, ok: true });
       } catch (err) { done.push({ ...a, ok: false, error: String(err.message || err) }); }
       await new Promise((r) => setTimeout(r, 250 + Math.random() * 400));   // rythme humain
