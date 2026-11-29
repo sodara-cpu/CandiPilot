@@ -395,9 +395,23 @@ async function runJob(job) {
   }
 }
 
+// Mise à jour automatique (installation locale) : le programme de mise à jour remplace les fichiers du dossier ;
+// l'extension voit une version plus récente sur le disque et se recharge, entre deux candidatures seulement.
+const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+async function selfUpdate() {
+  try {
+    const disk = await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json();
+    if (disk.version && newer(disk.version, VERSION)) { console.info('[CandiPilot] mise à jour', VERSION, '→', disk.version); chrome.runtime.reload(); return true; }
+  } catch (e) { console.warn('[CandiPilot] vérification de version', e); }
+  return false;
+}
+
 async function tick() {
   const { token, paused } = await cfg();
-  if (busy || !token || paused) return;
+  if (busy) return;
+  if (await selfUpdate()) return;
+  if (!token || paused) return;
   busy = true;
   try {
     // Par passage : au plus 5 candidatures et 20 fiches lues, puis pause jusqu'au suivant.
@@ -413,5 +427,8 @@ async function tick() {
 }
 
 chrome.alarms.create('cp-tick', { periodInMinutes: 2 });
+// Après une installation, une mise à jour (rechargement) ou le démarrage de Chrome : on reprend tout de suite.
+chrome.runtime.onInstalled.addListener(() => { chrome.alarms.create('cp-tick', { periodInMinutes: 2 }); setTimeout(tick, 3000); });
+chrome.runtime.onStartup.addListener(() => setTimeout(tick, 3000));
 chrome.alarms.onAlarm.addListener((a) => a.name === 'cp-tick' && tick());
 chrome.runtime.onMessage.addListener((m) => { if (m === 'tick') tick(); });

@@ -78,6 +78,19 @@ def extension_zip():
                     headers={"Content-Disposition": 'attachment; filename="candipilot-extension.zip"'})
 
 
+INSTALL = Path(__file__).parent / "install"
+
+
+@app.get("/install/{name}", include_in_schema=False)
+def installer(name: str):
+    """Scripts d'installation avec mise à jour automatique de l'extension (Mac, Windows)."""
+    if name not in ("mac.sh", "windows.ps1"):
+        return JSONResponse({"detail": "Introuvable."}, status_code=404)
+    base = get_settings().public_url.rstrip("/")
+    text = (INSTALL / name).read_text(encoding="utf-8").replace("__BASE__", base)
+    return Response(text, media_type="text/plain; charset=utf-8")
+
+
 WEB = ROOT / "web"
 if (WEB / "index.html").is_file():
     if (WEB / "assets").is_dir():

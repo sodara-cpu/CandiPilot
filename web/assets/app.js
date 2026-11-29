@@ -116,7 +116,7 @@ const SOURCE = { france_travail: "France Travail", adzuna: "Adzuna (agrégateur)
 const onboarded = () => S.me && S.me.profile.has_cv && S.me.profile.first_name && S.me.preferences.jobs.length;
 const consentKey = () => `cp-consent-${S.me?.id}`;
 const hasExtension = () => !!document.documentElement.dataset.candipilotExtension;
-const EXT_MIN = [3, 0, 1];   // 3.0 : mode écran ; 3.0.1 : sélecteur de fichiers intercepté (CV de la plateforme)
+const EXT_MIN = [3, 0, 2];   // 3.0 : mode écran ; 3.0.1 : sélecteur de fichiers intercepté ; 3.0.2 : mise à jour automatique
 const extOutdated = () => { const v = (document.documentElement.dataset.candipilotExtension || "0").split(".").map(Number);
   for (let i = 0; i < 3; i++) { if ((v[i] || 0) !== EXT_MIN[i]) return (v[i] || 0) < EXT_MIN[i]; } return false; };
 const isTouch = () => matchMedia("(pointer: coarse)").matches;
@@ -473,6 +473,23 @@ function extensionBlock() {
     <div class="row">${ok ? "" : `<a class="btn" href="/extension.zip" download>${icon("download", "ico-s")}<span>Télécharger l'extension</span></a>`}
       <button class="btn ${ok ? "" : "secondary"}" type="button" data-link-ext>${linked ? "Relier à nouveau" : "Relier l'extension"}</button>
       ${ok ? `<a class="btn ${extOutdated() ? "" : "text"}" href="/extension.zip" download>Télécharger la dernière version</a>` : ""}</div></div>`;
+}
+
+// Installation avec mise à jour automatique : une commande, puis plus jamais de réinstallation.
+function autoUpdateBlock() {
+  const base = location.origin, win = /Windows/i.test(navigator.userAgent);
+  const cmd = (os) => os === "win" ? `irm ${base}/install/windows.ps1 | iex` : `curl -fsSL ${base}/install/mac.sh | bash`;
+  const box = (os, label, how) => `<div class="stack"><p><b>${label}</b> : ${how}</p>
+      <div class="row" style="align-items:stretch"><code style="flex:1;padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r2);background:var(--surface-2);font-size:13px;overflow-x:auto;white-space:nowrap">${esc(cmd(os))}</code>
+      <button class="btn secondary" type="button" data-copy="${esc(cmd(os))}">Copier</button></div></div>`;
+  return `<section class="section"><div class="section-head"><h2>Mises à jour automatiques</h2></div><div class="panel panel-pad stack">
+    <p class="muted">Installe l'extension une dernière fois avec cette commande : elle se mettra ensuite à jour toute seule (vérification toutes les 30 minutes, rechargement entre deux candidatures).</p>
+    ${win ? box("win", "Windows", "ouvre PowerShell, colle la commande, Entrée") + box("mac", "Mac", "ouvre Terminal, colle la commande, Entrée")
+          : box("mac", "Mac", "ouvre Terminal, colle la commande, Entrée") + box("win", "Windows", "ouvre PowerShell, colle la commande, Entrée")}
+    <ol style="margin:0;padding-left:20px;display:grid;gap:6px">
+      <li>La commande installe l'extension dans le dossier <b>CandiPilot</b> de ton dossier personnel et l'ouvre.</li>
+      <li>Dans <b>chrome://extensions</b>, garde le <b>mode développeur</b> activé, retire l'ancienne CandiPilot, puis « Charger l'extension non empaquetée » et choisis <b>CandiPilot › extension</b>.</li>
+      <li>C'est tout : ne déplace pas ce dossier, les nouvelles versions y arrivent seules.</li></ol></div></section>`;
 }
 
 // ================================================================ démarrage
@@ -924,7 +941,7 @@ async function viewSettings(tab = "profil") {
     reponses: () => `<form id="f" class="panel panel-pad stack-l" novalidate><p class="muted">Les réponses données aux questions des formulaires. CandiPilot les réutilise dès qu'une même question revient, au lieu de te la reposer.</p>
       <div id="qa">${Object.entries(p.answers).map(([q, a], i) => qaRow(q, a, i)).join("") || `<p class="caption" id="qa-empty">Aucune réponse mémorisée pour l'instant.</p>`}</div>
       <div><button type="button" class="btn secondary" id="qa-add">Ajouter une réponse</button></div>${save()}</form>`,
-    extension: () => `<div class="panel panel-pad">${extensionBlock()}</div>`,
+    extension: () => `<div class="panel panel-pad">${extensionBlock()}</div>${autoUpdateBlock()}`,
     suivi: () => `<section class="panel panel-pad stack"><h2>Ta Google Sheet de suivi</h2>
         <p class="muted">Après chaque envoi confirmé, CandiPilot passe le statut de l'offre à « Postulé le … » dans ta feuille, ou ajoute une ligne si l'offre n'y est pas (colonnes A à J : date d'ajout, catégorie, entreprise, intitulé, lieu, début, date limite, lien, pourquoi, statut).</p>
         <p class="status ${tr.url ? "ok" : "you"}" style="align-self:start">${tr.url ? "Feuille connectée" : "Pas encore connectée"}</p></section>
@@ -978,6 +995,9 @@ async function viewSettings(tab = "profil") {
       }
     });
   });
+  $app.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast("Commande copiée."); } catch { toast("Copie impossible : sélectionne la commande à la main.", "error"); }
+  }));
   document.getElementById("copy-script")?.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(tr.script); toast("Script copié."); } catch { toast("Copie impossible : ouvre « Voir le script ».", "error"); }
   });
