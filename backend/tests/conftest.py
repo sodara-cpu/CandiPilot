@@ -61,7 +61,11 @@ def fake_sources(monkeypatch):
 
     def handler(req: httpx.Request):
         if "greenhouse" in req.url.host:
-            return httpx.Response(200, json=GREENHOUSE)
+            last = req.url.path.rstrip("/").split("/")[-1]
+            if last.isdigit():  # détail d'une offre
+                job = next((j for j in GREENHOUSE["jobs"] if str(j["id"]) == last), None)
+                return httpx.Response(200, json=job) if job else httpx.Response(404)
+            return httpx.Response(200, json={"jobs": [{k: v for k, v in j.items() if k != "content"} for j in GREENHOUSE["jobs"]]})
         return httpx.Response(404)
     monkeypatch.setattr(discovery, "http", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
     return [{"platform": "greenhouse", "token": "acme", "company": "Acme"}]

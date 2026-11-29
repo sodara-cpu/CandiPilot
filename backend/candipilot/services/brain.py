@@ -21,6 +21,7 @@ log = logging.getLogger("candipilot.brain")
 
 
 class Brain(Protocol):
+    def search_terms(self, jobs: list[str]) -> list[str]: ...
     def match(self, candidate: dict, prefs: dict, offer: dict) -> dict: ...
     def tailor_cv(self, cv_text: str, offer: dict) -> dict: ...
     def write_letter(self, candidate: dict, cv_text: str, template: str, offer: dict) -> str: ...
@@ -28,6 +29,22 @@ class Brain(Protocol):
 
 
 # ---------------------------------------------------------------- schémas des sorties
+
+TERMS_TOOL = {
+    "name": "termes_recherche",
+    "description": "Intitulés de poste courts à chercher dans les titres d'offres.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"terms": {"type": "array", "items": {"type": "string"},
+                                 "description": "8 à 20 intitulés ou fragments d'intitulés, en français ET en anglais, en minuscules"}},
+        "required": ["terms"],
+    },
+}
+TERMS_SYSTEM = ("On te donne les métiers visés par un candidat. Renvoie les intitulés de poste courts (1 à 3 mots) qu'on "
+                "trouve dans les titres d'offres pour ces métiers, en français et en anglais, avec les synonymes et "
+                "abréviations usuels (ex. « fp&a », « m&a »). Pas de mots génériques seuls comme « analyst », « manager », "
+                "« stage », « junior ».")
+
 
 MATCH_TOOL = {
     "name": "noter_offre",
@@ -154,6 +171,10 @@ class ClaudeBrain:
                 return dict(block.input)
         raise RuntimeError("Claude n'a pas renvoyé de sortie structurée.")
 
+    def search_terms(self, jobs: list[str]) -> list[str]:
+        out = self._call(self.s.model_fast, TERMS_SYSTEM, TERMS_TOOL, {"metiers": jobs}, 600)
+        return [t for t in out.get("terms", []) if isinstance(t, str)]
+
     def match(self, candidate: dict, prefs: dict, offer: dict) -> dict:
         system = ("Tu évalues l'adéquation d'une offre d'emploi pour un candidat, comme un recruteur exigeant. "
                   "90+ : profil idéal. 70-89 : bonne candidature. 50-69 : possible mais faible. <50 : inutile. "
@@ -181,6 +202,9 @@ _NEXT = re.compile(r"\b(suivant|continuer|next|continue)\b", re.I)
 
 class FakeBrain:
     """Règles simples et déterministes. Suffisant pour les tests de bout en bout et la démo."""
+
+    def search_terms(self, jobs: list[str]) -> list[str]:
+        return list(jobs)
 
     def match(self, candidate: dict, prefs: dict, offer: dict) -> dict:
         text = f"{offer.get('title', '')} {offer.get('description', '')}".lower()

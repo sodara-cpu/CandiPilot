@@ -84,6 +84,11 @@ def main() -> None:
         _running = False
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    with SessionLocal() as db:
+        # Au démarrage, une tâche restée « en cours » vient d'un worker arrêté (redéploiement, mémoire) : on la reprend.
+        n = queue.release_stuck(db, older_than_s=120)
+        if n:
+            log.info("%d tâche(s) interrompue(s) remise(s) en file", n)
     last_sched = 0.0
     while _running:
         with SessionLocal() as db:

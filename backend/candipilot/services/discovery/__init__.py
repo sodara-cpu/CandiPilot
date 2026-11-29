@@ -61,6 +61,25 @@ def html_to_text(h: str) -> str:
     return re.sub(r"[ \t]+", " ", re.sub(r"<[^>]+>", " ", t)).strip()[:8000]
 
 
+def title_matcher(terms: list[str]):
+    """Prédicat « ce titre d'offre correspond-il à un des métiers visés ? ».
+
+    Un terme correspond s'il apparaît tel quel dans le titre normalisé, ou si tous ses mots y figurent.
+    Sans terme, tout passe (le tri se fait alors à l'analyse)."""
+    phrases = sorted({n for n in (norm(t) for t in terms) if n}, key=len)
+    if not phrases:
+        return lambda title: True
+    token_sets = [set(p.split()) for p in phrases if len(p.split()) > 1]
+
+    def keep(title: str) -> bool:
+        t = f" {norm(title)} "
+        if any(f" {p} " in t for p in phrases):
+            return True
+        words = set(t.split())
+        return any(ts <= words for ts in token_sets)
+    return keep
+
+
 CATALOG_PATH = Path(__file__).with_name("sources_catalog.json")
 
 
@@ -71,8 +90,12 @@ def catalog() -> list[dict]:
         return []
 
 
-def search_all(prefs: dict, settings, sources: list[dict] | None = None) -> tuple[list[JobPosting], list[str]]:
-    """Toutes les sources actives. Renvoie (offres dédoublonnées, erreurs lisibles). Une source en panne n'arrête pas les autres."""
+def search_all(prefs: dict, settings, sources: list[dict] | None = None,
+               terms: list[str] | None = None) -> tuple[list[JobPosting], list[str]]:
+    """Toutes les sources actives. Renvoie (offres dédoublonnées, erreurs lisibles). Une source en panne n'arrête pas les autres.
+
+    Les sites carrières publient toutes leurs offres : on ne garde, source par source, que celles dont le titre
+    correspond aux métiers visés (`terms`), pour rester léger en mémoire et ne pas faire analyser l'inutile."""
     from . import adzuna, ats, france_travail
 
     out: list[JobPosting] = []
@@ -83,12 +106,16 @@ def search_all(prefs: dict, settings, sources: list[dict] | None = None) -> tupl
     if settings.adzuna_app_id and settings.adzuna_app_key:
         runs.append(("Adzuna", lambda c: adzuna.search(c, prefs, settings)))
     srcs = sources if sources is not None else (catalog() if settings.catalog_sources else [])
+    keep = title_matcher(terms if terms is not None else (prefs.get("jobs") or []))
     for s in srcs:
-        runs.append((f"{s['platform']}:{s['token']}", lambda c, s=s: ats.fetch(c, s["platform"], s["token"], s.get("company", ""))))
+        runs.append((f"{s['platform']}:{s['token']}", lambda c, s=s: ats.fetch(c, s["platform"], s["token"], s.get("company", ""), keep)))
     with http() as client:
         for name, fn in runs:
             try:
-                out.extend(fn(client))
+                got = fn(client)
+                out.extend(got)
+                if got:
+                    log.info("source %s : %d offre(s) pertinente(s)", name, len(got))
             except Exception as e:  # noqa: BLE001 — une source en panne est journalisée, pas bloquante
                 log.warning("source %s : %s", name, e)
                 errors.append(f"{name} : {type(e).__name__}")

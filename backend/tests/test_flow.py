@@ -43,7 +43,8 @@ def test_parcours_auto_avec_preuve(client, sent, monkeypatch, fake_sources):
     _discover(client, monkeypatch, fake_sources)
 
     offers = client.get("/api/offers").json()
-    assert {o["title"]: o["score"] for o in offers} == {"Analyste financier": 85, "Chef de cuisine": 40}
+    # « Chef de cuisine » est écartée dès la lecture (titre hors métier) : jamais envoyée à l'analyse.
+    assert {o["title"]: o["score"] for o in offers} == {"Analyste financier": 85}
     apps = client.get("/api/applications").json()
     assert len(apps) == 1 and apps[0]["status"] == "queued" and apps[0]["letter_id"]
 
@@ -187,3 +188,14 @@ def test_mode_releve_n8n(client, sent, monkeypatch, fake_sources):
     assert not [c for c in sent if c["json"].get("email") == "releve@test.fr"]      # rien poussé
     assert client.post("/api/hooks/notifications/ack", headers=h, json={"ids": [pending[0]["id"]]}).json() == {"acknowledged": 1}
     assert not [n for n in client.get("/api/hooks/notifications", headers=h).json() if n["email"] == "releve@test.fr"]
+
+
+def test_filtre_titres_bilingue():
+    from candipilot.services.discovery import title_matcher
+    keep = title_matcher(["analyste financier", "financial analyst", "fp&a", "sales trading"])
+    assert keep("Financial Analyst - FP&A (H/F)")
+    assert keep("Stage - Analyste Financier")
+    assert keep("FP&A Manager")
+    assert keep("Sales & Trading Intern")
+    assert not keep("Senior Software Engineer")
+    assert not keep("Chef de cuisine")

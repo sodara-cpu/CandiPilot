@@ -79,13 +79,35 @@ def offer_dict(o: Offer) -> dict:
 
 # ---------------------------------------------------------------- 1. découverte
 
+MAX_NEW_PER_RUN = 80  # au-delà, les offres restantes reviennent à la recherche suivante
+_terms_cache: dict[tuple, list[str]] = {}
+
+
+def search_terms(jobs: list[str]) -> list[str]:
+    """Métiers visés + intitulés équivalents (français et anglais) proposés par Claude, mis en cache.
+    Si Claude ne répond pas, on garde les métiers tels que saisis : la recherche continue."""
+    key = tuple(sorted(j.strip().lower() for j in jobs if j.strip()))
+    if key not in _terms_cache:
+        terms = list(key)
+        try:
+            terms += [t.strip().lower() for t in get_brain().search_terms(list(key)) if t.strip()]
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("candipilot.pipeline").warning("termes de recherche : %s", e)
+            return list(key)
+        _terms_cache[key] = sorted(set(terms))
+        logging.getLogger("candipilot.pipeline").info("termes de recherche : %s", ", ".join(_terms_cache[key]))
+    return _terms_cache[key]
+
+
 def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> dict:
     prefs = prefs_dict(user)
     if not prefs.get("jobs"):
         return {"found": 0, "new": 0, "errors": ["Aucun métier ciblé."]}
-    postings, errors = discovery.search_all(prefs, get_settings(), sources)
+    postings, errors = discovery.search_all(prefs, get_settings(), sources, search_terms(prefs["jobs"]))
     new = 0
     for p in postings:
+        if new >= MAX_NEW_PER_RUN:
+            break
         fp = discovery.fingerprint(p)
         if db.scalar(select(Offer.id).where(Offer.user_id == user.id, Offer.fingerprint == fp)):
             continue
