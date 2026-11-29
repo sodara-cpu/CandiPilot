@@ -235,7 +235,8 @@ class ClaudeBrain:
                   "mais seulement s'ils sont clairement violés. Lieux : « France » couvre toute la France ; "
                   "la ville où habite le candidat n'est ni un critère ni un défaut. Date : la date de début visée "
                   "(criteres.start_date) prime sur la disponibilité indiquée dans le profil ; ne pas signaler d'écart entre les deux, "
-                  "et ne rendre la date éliminatoire que si l'offre est clairement incompatible avec elle.")
+                  "et ne rendre la date éliminatoire que si l'offre est clairement incompatible avec elle. "
+                  "Rédige reasons, gaps et dealbreaker dans la langue criteres.reasons_lang (fr : français, en : anglais).")
         return self._call(self.s.model_fast, system, MATCH_TOOL,
                           {"candidat": candidate, "criteres": prefs, "offre": offer}, 800)
 

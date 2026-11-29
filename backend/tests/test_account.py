@@ -150,3 +150,21 @@ def test_inscription_consentement_et_verification(client, sent):
     assert client.get("/api/me").json()["lang"] == "fr"
     hist = client.get("/api/me/export").json()["history"]
     assert any(h["kind"] == "consent" for h in hist)
+
+
+def test_anciens_jetons_d_extension_retires(client):
+    from datetime import timedelta
+    from candipilot.db import SessionLocal
+    from candipilot.models import AuthSession, now
+    _signup(client, "jetons@test.fr")
+    with SessionLocal() as db:                      # le jeton du _signup devient ancien
+        for s in db.query(AuthSession).filter(AuthSession.kind == "extension").all():
+            s.last_seen = now() - timedelta(hours=3)
+        db.commit()
+    client.post("/api/auth/extension-token")
+    exts = [s for s in client.get("/api/auth/sessions").json() if s["kind"] == "extension"]
+    assert len(exts) == 1                           # relier remplace l'ancienne connexion
+    with SessionLocal() as db:
+        db.query(AuthSession).filter(AuthSession.kind == "extension").update({"last_seen": now() - timedelta(hours=2)})
+        db.commit()
+    assert client.post("/api/auth/sessions/idle-extensions").json()["removed"] >= 1

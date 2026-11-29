@@ -62,6 +62,13 @@ et un outil de test (`tools/ui/flow.py`). Serveur, extension, API, données, mod
     des textes). Confirmation de l'adresse e-mail (lien 48 h, bandeau non bloquant, renvoi) dès qu'un canal d'e-mail
     est configuré ; migration `b7e5d1f0a9c3` (colonnes `users.email_verified_at` et `users.lang`, comptes existants
     considérés comme confirmés).
+12. **Version anglaise** : sélecteur Français / English (en-tête du site, écrans de connexion, pages légales, menu du
+    compte). L'interface reste écrite en français ; en anglais, chaque texte affiché est traduit à la volée par
+    `web/assets/i18n-en.js` (clés = textes français, `{}` = partie variable). Les données de l'utilisateur et les
+    textes déjà rédigés (lettres, preuves, questions des sites) sont marqués `translate="no"`. Langue gardée dans le
+    navigateur et sur le compte (`users.lang`) : e-mails, notifications et analyses des offres suivent cette langue.
+    Pour un nouveau texte : `python3 tools/i18n/extract.py` liste les clés, `python3 tools/i18n/coverage.py`
+    (serveur de démonstration lancé) parcourt l'application en anglais et liste ce qui reste en français.
 
 ## Hors chantier (modèle de données), à décider séparément
 

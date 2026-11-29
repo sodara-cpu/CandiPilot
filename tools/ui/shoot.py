@@ -27,7 +27,7 @@ with sync_playwright() as p:
             ctx = br.new_context(viewport={"width": w, "height": 900 if w > 500 else 800}, device_scale_factor=1)
             if who:
                 ctx.add_cookies([{"name": "cp_session", "value": ck[who], "url": B}])
-            pg = ctx.new_page()
+            pg = ctx.new_page(); pg.add_init_script("localStorage.setItem('cp-lang','fr')")
             pg.on("console", lambda m, n=name, w=w: errors.append(f"{w} {n}: {m.text}") if m.type == "error" else None)
             pg.on("pageerror", lambda e, n=name, w=w: errors.append(f"{w} {n}: {e}"))
             pg.goto(B + path); pg.wait_for_timeout(700)

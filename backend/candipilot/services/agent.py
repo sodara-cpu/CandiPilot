@@ -305,10 +305,7 @@ def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
         if text:
             pipeline.transition(db, app, AppStatus.submitted, "Envoyée (confirmation lue)")
             pipeline.after_submitted(db, user, app)
-            pipeline.notify.send(db, user, "submitted", f"Candidature envoyée : {app.offer.company}",
-                                 f"{app.offer.title} chez {app.offer.company}. Preuve : « {text[:160]} »",
-                                 f"{get_settings().public_url}/#/candidatures/{app.id}", app.id,
-                                 company=app.offer.company, title=app.offer.title)
+            pipeline.notify_submitted(db, user, app, text)
             return {**_stop(app, "submitted", "Envoyée."), "capture_proof": True}
         pipeline.transition(db, app, AppStatus.uncertain, "Fin sans confirmation lisible")
         return _stop(app, "uncertain", "Envoi probable, sans preuve claire.", keep_tab=True)
@@ -321,10 +318,7 @@ def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
                     "status": "applying", "message": "Envoi…"}
         app.proof = {**app.proof, "resume_url": url}
         pipeline.transition(db, app, AppStatus.prefilled, f"Pré-remplie : {sites.domain_of(url)} n'autorise pas l'envoi automatique")
-        pipeline.notify.send(db, user, "prefilled", f"À toi de cliquer : {app.offer.company}",
-                             f"Le formulaire {app.offer.title} est rempli. Vérifie et clique « Envoyer » dans l'onglet ouvert.",
-                             f"{get_settings().public_url}/#/candidatures/{app.id}", app.id,
-                             company=app.offer.company, title=app.offer.title)
+        pipeline.notify_prefilled(db, user, app)
         return {"actions": actions, "stop": True, "status": "prefilled", "keep_tab": True, "highlight": submit_target,
                 "message": "Formulaire rempli : vérifie puis clique « Envoyer ». CandiPilot détectera la confirmation."}
     return {"actions": actions, "stop": False, "status": "applying", "message": decision.get("thought", "")}

@@ -266,8 +266,23 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db, s
 
 @router.post("/auth/extension-token")
 def extension_token(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
-    """Jeton à coller dans l'extension (affiché une seule fois)."""
+    """Jeton à coller dans l'extension (affiché une seule fois). Les anciens jetons inactifs depuis plus d'une heure
+    sont retirés : relier de nouveau l'extension remplace sa connexion au lieu d'en empiler une de plus."""
+    _drop_idle_extensions(db, user)
     return {"token": new_session(db, user, kind="extension")}
+
+
+def _drop_idle_extensions(db: Session, user: User, idle_minutes: int = 60) -> int:
+    from datetime import timedelta
+    old = now() - timedelta(minutes=idle_minutes)
+    return db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.kind == "extension",
+                                        AuthSession.last_seen < old).delete(synchronize_session=False)
+
+
+@router.post("/auth/sessions/idle-extensions")
+def end_idle_extensions(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Retire les connexions d'extension restées inactives plus d'une heure (anciens jetons)."""
+    return {"removed": _drop_idle_extensions(db, user)}
 
 
 @router.delete("/me")

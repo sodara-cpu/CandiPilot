@@ -4,21 +4,111 @@
 
 const $app = document.getElementById("app");
 const S = { me: null, apps: [], dash: null };
-let LANG = "fr";
+// ================================================================ langue : français (texte source) ou anglais
+// L'interface est écrite en français ; en anglais, chaque texte affiché est traduit à la volée à partir de
+// window.I18N_EN (assets/i18n-en.js). Les zones marquées translate="no" (données, textes déjà traduits) sont ignorées.
+const LANGS = ["fr", "en"];
+let LANG = (() => {
+  try { const l = localStorage.getItem("cp-lang"); if (LANGS.includes(l)) return l; } catch { /* stockage indisponible */ }
+  return /^fr\b/i.test(navigator.language || "fr") ? "fr" : "en";
+})();
+const LOC = () => (LANG === "en" ? "en-GB" : "fr-FR");
+const I18N = { exact: new Map(), tpl: [], ready: false };
+function i18nCompile() {
+  const esc = (x) => x.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+  for (const [k, v] of Object.entries(window.I18N_EN || {})) {
+    if (!k.includes("{}")) { I18N.exact.set(k, v); continue; }
+    const body = k.split("{}").map(esc).join("([\\s\\S]+?)");
+    I18N.tpl.push({ re: new RegExp(`^${body}$`), out: v, weight: k.replace(/\{\}/g, "").length });
+  }
+  I18N.tpl.sort((a, b) => b.weight - a.weight);          // les gabarits les plus précis d'abord
+  I18N.ready = true;
+}
+function tr(text, depth = 0) {
+  if (LANG !== "en" || !I18N.ready || !text || depth > 4) return text;
+  const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text), core = m[2].replace(/\s+/g, " ");
+  if (!/[A-Za-zÀ-ÿ]/.test(core)) return text;
+  let out = I18N.exact.get(core);
+  if (out == null) {                                      // « 3 offres trouvées » : nombre + texte connu
+    const n = /^([\d\u202f\u00a0 .,]+)\s(.+)$/.exec(core);
+    if (n && I18N.exact.has(n[2])) out = `${n[1]} ${I18N.exact.get(n[2])}`;
+  }
+  if (out == null) {
+    for (const t of I18N.tpl) {
+      const g = t.re.exec(core);
+      if (!g) continue;
+      const parts = g.slice(1).map((x) => tr(x, depth + 1));
+      let i = 0;
+      out = t.out.replace(/\{(\d*)\}/g, (_, d) => (d ? parts[d - 1] : parts[i++]) ?? "");
+      break;
+    }
+  }
+  return out == null ? text : m[1] + out + m[3];
+}
+const I18N_ATTRS = ["aria-label", "placeholder", "title", "alt"];
+function trTree(root) {
+  if (LANG !== "en" || !I18N.ready || !root) return;
+  if (root.nodeType === 3) { if (!skipNode(root.parentElement)) { const t = tr(root.nodeValue); if (t !== root.nodeValue) root.nodeValue = t; } return; }
+  if (root.nodeType !== 1 || skipNode(root)) return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.nodeType === 1 && skipNode(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  for (let n = root; n; n = w.nextNode()) {
+    if (n.nodeType === 3) { const t = tr(n.nodeValue); if (t !== n.nodeValue) n.nodeValue = t; continue; }
+    for (const a of I18N_ATTRS) if (n.hasAttribute(a)) { const v = n.getAttribute(a), t = tr(v); if (t !== v) n.setAttribute(a, t); }
+  }
+}
+function skipNode(el) {
+  return !!el && (/^(SCRIPT|STYLE|TEXTAREA|CODE|PRE)$/.test(el.tagName) || el.closest?.("[translate=no]"));
+}
+let i18nObs = null;
+function i18nWatch() {
+  if (i18nObs || LANG !== "en") return;
+  const run = (records) => {
+    i18nObs.disconnect();
+    for (const r of records) {
+      if (r.type === "childList") r.addedNodes.forEach(trTree);
+      else if (r.type === "characterData") trTree(r.target);
+      else if (r.type === "attributes") { const v = r.target.getAttribute(r.attributeName); const t = v && !skipNode(r.target) ? tr(v) : v; if (t !== v) r.target.setAttribute(r.attributeName, t); }
+    }
+    observe();
+  };
+  const observe = () => i18nObs.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: I18N_ATTRS });
+  i18nObs = new MutationObserver(run);
+  observe();
+}
+async function i18nStart() {
+  document.documentElement.lang = LANG;
+  if (LANG === "en") {
+    if (!window.I18N_EN) { try { await loadScript("/assets/i18n-en.js"); } catch { /* reste en français */ } }
+    if (!I18N.ready) i18nCompile();
+    trTree(document.documentElement);
+    document.title = tr(document.title);
+    i18nWatch();
+  }
+  document.documentElement.classList.remove("i18n-wait");
+}
+async function setLang(l, { save = true } = {}) {
+  if (!LANGS.includes(l) || l === LANG) return;
+  try { localStorage.setItem("cp-lang", l); } catch { /* stockage indisponible */ }
+  if (save && S.me) { try { await api("/api/settings", { method: "PUT", body: { lang: l } }); } catch { /* préférence locale gardée */ } }
+  location.reload();                                         // repart d'une page propre dans la nouvelle langue
+}
+const langToggle = (cls = "btn text") => `<button type="button" class="${cls} lang-toggle" data-lang="${LANG === "en" ? "fr" : "en"}" translate="no" lang="${LANG === "en" ? "fr" : "en"}">${LANG === "en" ? "Français" : "English"}</button>`;
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-lang]"); if (b) setLang(b.dataset.lang); });
 const UI = { appQuery: "", appGroup: "all", appSort: "recent", offerQuery: "", offerGroup: "good", offerSort: "score" };
 
 // ================================================================ outils
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const icon = (n, cls = "") => `<svg class="ico ${cls}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
-const day = (iso) => iso ? new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) : "";
+const day = (iso) => iso ? new Date(iso).toLocaleDateString(LOC(), { day: "numeric", month: "long" }) : "";
 const when = (iso) => {
   if (!iso) return "";
   const d = new Date(iso), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
-  const hm = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const hm = d.toLocaleTimeString(LOC(), { hour: "2-digit", minute: "2-digit" });
   if (d.toDateString() === now.toDateString()) return `aujourd'hui, ${hm}`;
   if (d.toDateString() === y.toDateString()) return `hier, ${hm}`;
-  return `${d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}, ${hm}`;
+  return `${d.toLocaleDateString(LOC(), { day: "numeric", month: "short" })}, ${hm}`;
 };
 const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* navigation privée */ } } };
@@ -140,6 +230,8 @@ function pilotState() {
 async function load() {
   const [me, apps, dash] = await Promise.all([api("/api/me"), api("/api/applications"), api("/api/dashboard")]);
   Object.assign(S, { me, apps, dash });
+  let local = null; try { local = localStorage.getItem("cp-lang"); } catch { /* stockage indisponible */ }
+  if (!local && me.lang && me.lang !== LANG) setLang(me.lang, { save: false });   // choix fait sur un autre appareil
 }
 
 // ================================================================ coque de l'application
@@ -149,7 +241,8 @@ function accountMenu(up) {
     <button type="button" aria-haspopup="menu" aria-expanded="false" ${up ? "" : 'class="icon-btn" aria-label="Mon compte"'}>${icon("user")}${up ? `<span>${esc(S.me.email)}</span>` : ""}</button>
     <div role="menu" hidden><p class="menu-head">${esc(S.me.email)}</p>
       <a role="menuitem" href="#/reglages/profil">${icon("user")}Mon profil</a>
-      <a role="menuitem" href="#/reglages/donnees">${icon("shield")}Données et compte</a>
+      <a role="menuitem" href="#/reglages/donnees">${icon("shield")}Compte et sécurité</a>
+      <button role="menuitem" type="button" data-lang="${LANG === "en" ? "fr" : "en"}" translate="no" lang="${LANG === "en" ? "fr" : "en"}">${icon("globe")}${LANG === "en" ? "Français" : "English"}</button>
       <button role="menuitem" type="button" data-logout>${icon("logout")}Se déconnecter</button></div></div>`;
 }
 const initials = () => (((S.me.profile.first_name || S.me.email)[0] || "") + ((S.me.profile.last_name || "")[0] || "")).toUpperCase();
@@ -178,7 +271,8 @@ function shell(current, inner) {
             <div role="menu" hidden><p class="menu-head">${esc(S.me.email)}</p>
               <a role="menuitem" href="#/reglages/profil">${icon("user")}Mon profil</a>
               <a role="menuitem" href="#/reglages/autorisations">${icon("sliders")}Autorisations</a>
-              <a role="menuitem" href="#/reglages/donnees">${icon("shield")}Données et compte</a>
+              <a role="menuitem" href="#/reglages/donnees">${icon("shield")}Compte et sécurité</a>
+              <button role="menuitem" type="button" data-lang="${LANG === "en" ? "fr" : "en"}" translate="no" lang="${LANG === "en" ? "fr" : "en"}">${icon("globe")}${LANG === "en" ? "Français" : "English"}</button>
               <button role="menuitem" type="button" data-logout>${icon("logout")}Se déconnecter</button></div></div>
         </div>
       </header>
@@ -220,7 +314,7 @@ function notifView(n) {
   }[n.event] || ["bell", "", esc(n.subject)];
   return `<a role="menuitem" class="notif-item ${n.unread ? "unread" : ""}" href="${esc(n.link || "#/candidatures")}">
     <span class="tile ${tone}" aria-hidden="true">${icon(ico, "ico-s")}</span>
-    <span class="notif-body"><b>${title}${n.unread ? '<span class="sr-only">, non lue</span>' : ""}</b>${n.text ? `<span class="notif-text">${esc(n.text)}</span>` : ""}<span class="notif-when">${esc(when(n.at))}</span></span></a>`;
+    <span class="notif-body"><b>${title}${n.unread ? '<span class="sr-only">, non lue</span>' : ""}</b>${n.text ? `<span class="notif-text" translate="no">${esc(n.text)}</span>` : ""}<span class="notif-when">${esc(when(n.at))}</span></span></a>`;
 }
 async function openNotifs(btn) {
   const box = btn.nextElementSibling.querySelector("[data-notif-list]");
@@ -286,7 +380,7 @@ function authFrame(mode, inner) {
         </ul></div>
       <p class="caption">Tu peux supprimer ton compte et toutes tes données à tout moment.<br>${legalLinks()}</p>
     </aside>
-    <main class="auth-main" id="contenu"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a><div class="auth-body">${inner}</div></main></div>`;
+    <main class="auth-main" id="contenu"><div class="auth-top"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a>${langToggle("btn text")}</div><div class="auth-body">${inner}</div></main></div>`;
 }
 const emailField = (value = "") => `<div class="field"><label class="label" for="a-email">E-mail</label>
   <input id="a-email" type="email" name="email" autocomplete="email" required aria-describedby="a-email-err" value="${esc(value)}"><span class="err" id="a-email-err"></span></div>`;
@@ -372,7 +466,7 @@ async function viewLegal(key) {
   document.title = `${page.title} | CandiPilot`;
   $app.innerHTML = `<div class="legal-page">
     <header class="legal-head"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a>
-      <a class="btn text" href="${S.me ? "#/accueil" : "/"}">${icon("arrow-left", "ico-s")}${S.me ? "Retour à mon espace" : "Retour à l'accueil"}</a></header>
+      <span class="row">${langToggle("btn text")}<a class="btn text" href="${S.me ? "#/accueil" : "/"}">${icon("arrow-left", "ico-s")}${S.me ? "Retour à mon espace" : "Retour à l'accueil"}</a></span></header>
     <main id="contenu" class="legal" translate="no"><h1>${page.title}</h1><p class="caption">Mise à jour : ${L.updated[LANG] || L.updated.fr}</p>${page.html}</main>
     <footer class="legal-foot"><nav aria-label="Documents légaux">${LEGAL_PAGES.map(([k, l]) => `<a href="#/${k}" ${k === key ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</nav></footer></div>`;
   window.scrollTo(0, 0);
@@ -561,7 +655,7 @@ function toIsoDate(v) {
   m = x.match(/^(?:(\d{1,2})(?:er)?\s+)?([a-z]+)\s+(\d{4})$/); if (m && MONTHS.indexOf(m[2]) >= 0) return `${m[3]}-${String(MONTHS.indexOf(m[2]) + 1).padStart(2, "0")}-${(m[1] || "1").padStart(2, "0")}`;
   return "";
 }
-const frDate = (iso) => iso ? new Date(`${iso}T12:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }).replace(/^1 /, "1er ") : "";
+const frDate = (iso) => iso ? new Date(`${iso}T12:00:00`).toLocaleDateString(LOC(), { day: "numeric", month: "long", year: "numeric" }).replace(/^1 /, LANG === "fr" ? "1er " : "1 ") : "";
 // Téléphone : « 0612345678 » devient « 06 12 34 56 78 » ; « 33612… » devient « +33 6 12 34 56 78 ».
 function tidyPhone(v) {
   const d = v.replace(/[^\d+]/g, "");
@@ -810,8 +904,8 @@ function extensionBlock() {
 function autoUpdateBlock() {
   const base = location.origin, win = /Windows/i.test(navigator.userAgent);
   const cmd = (os) => os === "win" ? `irm ${base}/install/windows.ps1 | iex` : `curl -fsSL ${base}/install/mac.sh | bash`;
-  const box = (os, label, how) => `<div class="stack"><p><b>${label}</b> : ${how}</p>
-      <div class="row" style="align-items:stretch"><code style="flex:1;padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r2);background:var(--surface-2);font-size:13px;overflow-x:auto;white-space:nowrap">${esc(cmd(os))}</code>
+  const box = (os, label, how) => `<div class="stack" style="min-width:0"><p><b>${label}</b> : ${how}</p>
+      <div class="row" style="align-items:stretch"><code style="flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r2);background:var(--surface-2);font-size:13px;overflow-x:auto;white-space:nowrap">${esc(cmd(os))}</code>
       <button class="btn secondary" type="button" data-copy="${esc(cmd(os))}">Copier</button></div></div>`;
   return `<section class="section"><div class="section-head"><h2>Mises à jour automatiques</h2></div><div class="panel panel-pad stack">
     <p class="muted">Installe l'extension une dernière fois avec cette commande : elle se mettra ensuite à jour toute seule (vérification toutes les 30 minutes, rechargement entre deux candidatures).</p>
@@ -903,14 +997,14 @@ function todoItem(a) {
   const wrap = (inner, calm) => `<article class="todo ${calm ? "calm" : ""}" id="todo-${a.id}" aria-label="${esc(o.company)}"><span class="tile ${tileOf[1]}" aria-hidden="true">${icon(tileOf[0])}</span><div class="todo-body">${inner}</div></article>`;
   if (a.status === "needs_user" && a.needs_user_reason === "question") {
     return wrap(`${head("question", "Une question sans réponse")}
-      <form class="stack" data-answer="${a.id}" novalidate><div class="field"><label class="label" for="ans-${a.id}">${esc(a.needs_user_detail)}</label>
+      <form class="stack" data-answer="${a.id}" novalidate><div class="field"><label class="label" for="ans-${a.id}" translate="no">${esc(a.needs_user_detail)}</label>
         <input id="ans-${a.id}" type="text" name="answer" aria-describedby="ans-h-${a.id}"><span class="hint" id="ans-h-${a.id}">Ta réponse est gardée : cette question ne te sera plus posée.</span></div>
         <p class="form-error" role="alert"></p>
         <div class="row"><button class="btn">Enregistrer et reprendre</button><button class="btn text" type="button" data-act="skip" data-id="${a.id}">Écarter l'offre</button></div></form>`);
   }
   if (a.status === "needs_user" && a.needs_user_reason === "blocked") {
     return wrap(`${head("alert", `Blocage sur ${esc(where)}`)}
-      <p class="why">${esc(a.needs_user_detail)}</p>
+      <p class="why" translate="no">${esc(a.needs_user_detail)}</p>
       <p class="caption">Rien à répondre : réessaie (l'extension 3.0 voit la page et suit les nouveaux onglets) ou écarte l'offre.</p>
       <div class="row"><button class="btn secondary" data-act="resume" data-id="${a.id}">Réessayer</button><button class="btn text" data-act="skip" data-id="${a.id}">Écarter l'offre</button></div>`);
   }
@@ -1097,7 +1191,7 @@ function journey() {
 // Dernière recherche et état de chaque source : configurée, en panne (avec la raison), ou pas encore branchée.
 function sourcesPanel() {
   // Ce qui compte : d'où viennent les offres et combien. Les sources non branchées tiennent sur une ligne, les incidents sont dits clairement.
-  const ls = S.dash.last_search, fmt = (n) => (n || 0).toLocaleString("fr-FR");
+  const ls = S.dash.last_search, fmt = (n) => (n || 0).toLocaleString(LOC());
   const SHORT = { "Groupe BPCE (Natixis, Banque Populaire, Caisse d'Epargne)": "Groupe BPCE" };
   const state = S.dash.search_running ? (S.dash.brain_issue ? "En attente du service" : "Recherche en cours…") : ls ? `${when(ls.at)}` : "";
   const live = (ls?.sources || []).filter((x) => x.status !== "absent").sort((a, b) => (b.found || 0) - (a.found || 0));
@@ -1174,13 +1268,13 @@ async function viewApp(id) {
       ${GROUP[a.status] === "you" ? todoItem(a) : ""}
       ${a.error && a.status === "failed" ? `<div class="notice">${icon("alert")}<div><b>La candidature n'a pas pu être déposée</b><p class="muted">${esc(a.error)}</p></div></div>` : ""}
       ${a.proof?.confirmation_text ? `<section class="panel panel-pad stack" aria-labelledby="h-proof"><h2 id="h-proof">Preuve d'envoi</h2>
-        <blockquote style="margin:0;padding-left:16px;border-left:2px solid var(--ok)" class="muted">${esc(a.proof.confirmation_text)}</blockquote>
+        <blockquote style="margin:0;padding-left:16px;border-left:2px solid var(--ok)" class="muted" translate="no">${esc(a.proof.confirmation_text)}</blockquote>
         ${a.proof.screenshot_id ? `<div><a class="btn secondary" href="/api/documents/${a.proof.screenshot_id}" target="_blank" rel="noopener">${icon("eye")}Voir la capture de la page</a></div>` : ""}</section>` : ""}
       <section class="panel panel-pad stack" aria-labelledby="h-why"><div class="spread"><h2 id="h-why">Pourquoi cette offre</h2>${tip("Le niveau de pertinence est établi à partir de ton CV et de tes critères, puis comparé à ton exigence avant toute candidature.", "end")}</div>
         <p class="muted">${fit.label}.${r.dealbreaker ? ` ${esc(r.dealbreaker)}` : ""}</p>
         ${(r.reasons || []).length ? `<ul class="reasons">${r.reasons.map((x) => `<li>${icon("check")}<span>${esc(x)}</span></li>`).join("")}</ul>` : ""}
         ${(r.gaps || []).length ? `<ul class="reasons gaps">${r.gaps.map((x) => `<li>${icon("alert")}<span>${esc(x)}</span></li>`).join("")}</ul>` : ""}</section>
-      ${a.letter_text ? `<section class="panel panel-pad stack" aria-labelledby="h-letter"><h2 id="h-letter">${a.status === "submitted" ? "Lettre envoyée" : "Lettre préparée"}</h2><div class="letter">${esc(a.letter_text)}</div></section>` : ""}
+      ${a.letter_text ? `<section class="panel panel-pad stack" aria-labelledby="h-letter"><h2 id="h-letter">${a.status === "submitted" ? "Lettre envoyée" : "Lettre préparée"}</h2><div class="letter" translate="no">${esc(a.letter_text)}</div></section>` : ""}
       <section class="panel panel-pad stack" aria-labelledby="h-hist"><h2 id="h-hist">Historique</h2><ol class="timeline">
         ${events.map((e) => `<li><time datetime="${e.at}">${when(e.at)}</time><span>${esc(e.message)}</span></li>`).join("")}</ol></section>
     </div>
@@ -1228,7 +1322,7 @@ async function viewOffers() {
   const min = Number(S.me.preferences.min_score) || 70;
   const LABEL = { good: "Retenues", pending: "En analyse", out: "Écartées", all: "Toutes" };
   if (!LABEL[UI.offerGroup]) UI.offerGroup = "good";
-  const count = (g) => (counts[g] ?? 0).toLocaleString("fr-FR");
+  const count = (g) => (counts[g] ?? 0).toLocaleString(LOC());
   $app.querySelector("main").innerHTML = `<header class="page-head"><div><h1>Offres</h1><p>Chaque offre trouvée est analysée face à ton profil : celles qui atteignent ton exigence sont retenues et deviennent des dossiers de candidature.</p></div>
       ${S.dash.search_running && S.dash.brain_issue ? `<span class="status you" title="${esc(S.dash.brain_issue)}">Recherche en attente du service</span>`
         : `<button class="btn" data-discover ${S.dash.search_running ? "disabled" : ""}>${icon("search")}${S.dash.search_running ? "Recherche en cours…" : "Chercher de nouvelles offres"}</button>`}</header>
@@ -1269,7 +1363,7 @@ async function viewOffers() {
           ${a ? `<a class="btn" href="#/candidatures/${a.id}">Voir la candidature</a>` : ""}
           ${!a || !["submitted", "uncertain", "applying"].includes(a.status) ? `<button class="btn text" type="button" data-remove-offer="${o.id}" data-label="${esc(o.company)}, ${esc(o.title)}">Retirer l'offre</button>` : ""}</div></div></details></li>`;
   };
-  const fmt = (n) => n.toLocaleString("fr-FR");
+  const fmt = (n) => n.toLocaleString(LOC());
   const PAGE = 30;
   const picked = UI.picked || (UI.picked = new Map());      // offres cochées, gardées d'une page et d'un filtre à l'autre
   const pickBar = () => {
@@ -1385,7 +1479,7 @@ const qaRow = (q, a, i) => `<div class="qa"><label class="sr-only" for="q-${i}">
   <label class="sr-only" for="r-${i}">Réponse</label><input id="r-${i}" type="text" value="${esc(a)}" placeholder="Ta réponse"><button type="button" class="icon-btn" data-rm aria-label="Retirer cette réponse">${icon("x")}</button></div>`;
 
 const DOC_KIND = { cv: "CV de référence", tailored_cv: "CV adapté", letter: "Lettre de motivation", proof: "Preuve d'envoi" };
-const kb = (n) => n > 1e6 ? `${(n / 1e6).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Mo` : `${Math.max(1, Math.round(n / 1e3))} ko`;
+const kb = (n) => n > 1e6 ? `${(n / 1e6).toLocaleString(LOC(), { maximumFractionDigits: 1 })} Mo` : `${Math.max(1, Math.round(n / 1e3))} ko`;
 function docRow(d) {
   const ico = d.kind === "proof" ? "eye" : "file";
   return `<li class="doc-row"><span class="tile ${d.kind === "cv" ? "" : d.kind === "proof" ? "green" : "blue"}" aria-hidden="true">${icon(ico, "ico-s")}</span>
@@ -1459,7 +1553,9 @@ async function viewSettings(tab = "profil") {
           <p class="form-error" role="alert"></p><div class="row"><button class="btn secondary">Changer le mot de passe</button><span class="caption">Les autres navigateurs seront déconnectés.</span></div></form></section>
       <section class="section"><div class="section-head"><h2>Appareils connectés</h2></div>
         <div class="panel"><ul class="sess-list">${sess.map(sessRow).join("")}</ul>
-          ${sess.filter((x) => x.kind === "web" && !x.current).length ? `<div class="panel-pad" style="border-top:1px solid var(--line)"><button class="btn text" type="button" id="sess-others">Déconnecter tous les autres navigateurs</button></div>` : ""}</div></section>
+          ${sess.filter((x) => x.kind === "web" && !x.current).length || sess.filter((x) => x.kind === "extension").length > 1 ? `<div class="panel-pad row" style="border-top:1px solid var(--line)">
+            ${sess.filter((x) => x.kind === "web" && !x.current).length ? `<button class="btn text" type="button" id="sess-others">Déconnecter tous les autres navigateurs</button>` : ""}
+            ${sess.filter((x) => x.kind === "extension").length > 1 ? `<button class="btn text" type="button" id="sess-ext-idle">Retirer les anciennes connexions de l'extension</button>` : ""}</div>` : ""}</div></section>
       <section class="section"><div class="section-head"><h2>Tes données</h2></div><div class="panel panel-pad stack"><ul class="facts-list"><ul class="facts-list">
         <li>${icon("user")}<p><b>Ton profil</b><span>Coordonnées, e-mail de candidature, critères et réponses mémorisées.</span></p></li>
         <li>${icon("file")}<p><b>Tes documents</b><span>Ton CV de référence, les CV adaptés et les lettres préparées.</span></p></li>
@@ -1549,6 +1645,10 @@ async function viewSettings(tab = "profil") {
       try { await api(`/api/auth/sessions/${b.dataset.sess}`, { method: "DELETE" }); toast(ext ? "Extension déconnectée." : "Navigateur déconnecté."); if (ext) S.me = await api("/api/me"); viewSettings("donnees"); }
       catch (x) { toast(x.message, "error"); }
     });
+  }));
+  document.getElementById("sess-ext-idle")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
+    try { const r = await api("/api/auth/sessions/idle-extensions", { method: "POST" }); toast(r.removed ? `${plural(r.removed, "ancienne connexion retirée", "anciennes connexions retirées")}.` : "Aucune connexion inactive depuis plus d'une heure."); viewSettings("donnees"); }
+    catch (x) { toast(x.message, "error"); }
   }));
   document.getElementById("sess-others")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
     try { const r = await api("/api/auth/sessions/others", { method: "POST" }); toast(r.signed_out ? `${plural(r.signed_out, "navigateur déconnecté", "navigateurs déconnectés")}.` : "Aucun autre navigateur connecté."); viewSettings("donnees"); }
@@ -1642,10 +1742,12 @@ document.addEventListener("visibilitychange", async () => {
 });
 
 (async () => {
+  document.getElementById("site-actions")?.insertAdjacentHTML("afterbegin", langToggle("btn text"));
+  await i18nStart();
   if (location.hash.startsWith("#/")) return render().catch((x) => toast(x.message, "error"));
   // Accueil public : si une session existe, le bouton principal mène à l'espace personnel.
   try {
     const s = await (await fetch("/api/auth/session", { credentials: "same-origin" })).json();
-    if (s.authenticated) document.getElementById("site-actions").innerHTML = `<a class="btn" href="#/accueil">Mon espace</a>`;
+    if (s.authenticated) document.getElementById("site-actions").innerHTML = `${langToggle("btn text")}<a class="btn" href="#/accueil">Mon espace</a>`;
   } catch { /* la page reste utilisable sans réseau */ }
 })();

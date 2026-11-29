@@ -15,7 +15,6 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from ..config import get_settings
 from ..models import AppStatus, Application, User, now
 from . import agent, pipeline, sites
 from .agent import MAX_ATTEMPT, _need_user, _stop, sent_today
@@ -186,10 +185,7 @@ def _prefilled(db: Session, user: User, app: Application, url: str) -> dict:
     app.proof = {**app.proof, "resume_url": url}
     app.agent_session = None
     pipeline.transition(db, app, AppStatus.prefilled, f"Pré-remplie : {sites.domain_of(url)} n'autorise pas l'envoi automatique")
-    pipeline.notify.send(db, user, "prefilled", f"À toi de cliquer : {app.offer.company}",
-                         f"Le formulaire {app.offer.title} est rempli. Vérifie et clique « Envoyer » dans l'onglet ouvert.",
-                         f"{get_settings().public_url}/#/candidatures/{app.id}", app.id,
-                         company=app.offer.company, title=app.offer.title)
+    pipeline.notify_prefilled(db, user, app)
     return {"actions": [], "stop": True, "status": "prefilled", "keep_tab": True,
             "message": "Formulaire rempli : vérifie puis clique « Envoyer ». CandiPilot détectera la confirmation."}
 
@@ -205,10 +201,7 @@ def _report(db: Session, user: User, app: Application, r: dict, payload: dict, u
         app.proof = {**app.proof, "url": url, "confirmation_text": text[:1000], "at": now().isoformat()}
         if text and _norm(text)[:60] in _norm(payload.get("page_text") or ""):
             pipeline.transition(db, app, AppStatus.submitted, "Envoyée (confirmation lue sur la page)")
-            pipeline.notify.send(db, user, "submitted", f"Candidature envoyée : {app.offer.company}",
-                                 f"{app.offer.title} chez {app.offer.company}. Preuve : « {text[:160]} »",
-                                 f"{get_settings().public_url}/#/candidatures/{app.id}", app.id,
-                                 company=app.offer.company, title=app.offer.title)
+            pipeline.notify_submitted(db, user, app, text)
             pipeline.after_submitted(db, user, app)
             return {**_stop(app, "submitted", "Envoyée."), "capture_proof": True}
         pipeline.transition(db, app, AppStatus.uncertain, "Fin sans confirmation vérifiable sur la page : à vérifier, pas de nouvel envoi")

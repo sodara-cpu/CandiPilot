@@ -10,6 +10,7 @@ errs = []
 with sync_playwright() as p:
     br = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
     pg = br.new_page(viewport={"width": 390, "height": 844})
+    pg.add_init_script("localStorage.setItem('cp-lang','fr')")   # parcours vérifié en français
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
     pg.goto(B + "/")

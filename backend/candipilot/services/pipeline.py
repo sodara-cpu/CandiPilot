@@ -70,7 +70,7 @@ def prefs_dict(user: User) -> dict:
     if not p:
         return {}
     return {"jobs": p.jobs, "locations": p.locations, "contracts": p.contracts, "exclusions": p.exclusions,
-            "start_date": p.start_date, "min_score": p.min_score}
+            "start_date": p.start_date, "min_score": p.min_score, "reasons_lang": getattr(user, "lang", "fr") or "fr"}
 
 
 def offer_dict(o: Offer) -> dict:
@@ -367,15 +367,41 @@ def launch(db: Session, user: User, ids: list[int] | None = None) -> int:
 def notify_needs_user(db: Session, user: User, app: Application) -> None:
     o = app.offer
     dom = sites.domain_of(app.proof.get("resume_url") or o.url)
-    texts = {"login": f"{dom} demande une connexion pour ta candidature chez {o.company}. Ton e-mail est déjà saisi : "
-                      f"il ne reste que ton mot de passe, dans l'onglet ouvert. La candidature reprend toute seule ensuite.",
-             "captcha": f"Une vérification anti-robot bloque ta candidature chez {o.company}. Fais-la, je reprends ensuite.",
-             "blocked": f"Je suis bloqué sur la candidature {o.company} : {app.needs_user_detail} Tu peux réessayer ou écarter l'offre.",
-             "question": f"Le formulaire {o.company} pose une question à laquelle je n'ai pas de réponse : « {app.needs_user_detail} »."}
-    notify.send(db, user, "needs_user", f"CandiPilot : action requise ({o.company})",
-                texts.get(app.needs_user_reason, app.needs_user_detail or "Intervention requise."),
+    from . import i18n
+    en = i18n.lang_of(user) == "en"
+    d = app.needs_user_detail
+    texts = ({"login": f"{dom} asks you to sign in for your application at {o.company}. Your email is already typed in: "
+                       f"only your password is left, in the open tab. The application then resumes by itself.",
+              "captcha": f"An anti-robot check is blocking your application at {o.company}. Do it, and I'll resume.",
+              "blocked": f"I'm stuck on the {o.company} application: {d} You can try again or dismiss the job.",
+              "question": f"The {o.company} form asks a question I have no answer to: “{d}”."} if en else
+             {"login": f"{dom} demande une connexion pour ta candidature chez {o.company}. Ton e-mail est déjà saisi : "
+                       f"il ne reste que ton mot de passe, dans l'onglet ouvert. La candidature reprend toute seule ensuite.",
+              "captcha": f"Une vérification anti-robot bloque ta candidature chez {o.company}. Fais-la, je reprends ensuite.",
+              "blocked": f"Je suis bloqué sur la candidature {o.company} : {d} Tu peux réessayer ou écarter l'offre.",
+              "question": f"Le formulaire {o.company} pose une question à laquelle je n'ai pas de réponse : « {d} »."})
+    notify.send(db, user, "needs_user", f"CandiPilot: action needed ({o.company})" if en else f"CandiPilot : action requise ({o.company})",
+                texts.get(app.needs_user_reason, d or ("Action needed." if en else "Intervention requise.")),
                 f"{get_settings().public_url}/#/candidatures/{app.id}", app.id,
                 company=o.company, title=o.title, reason=app.needs_user_reason)
+
+
+def notify_submitted(db: Session, user: User, app: Application, proof_text: str) -> None:
+    from . import i18n
+    o = app.offer
+    notify.send(db, user, "submitted", i18n.pick(user, f"Candidature envoyée : {o.company}", f"Application sent: {o.company}"),
+                i18n.pick(user, f"{o.title} chez {o.company}. Preuve : « {proof_text[:160]} »",
+                          f"{o.title} at {o.company}. Proof: “{proof_text[:160]}”"),
+                f"{get_settings().public_url}/#/candidatures/{app.id}", app.id, company=o.company, title=o.title)
+
+
+def notify_prefilled(db: Session, user: User, app: Application) -> None:
+    from . import i18n
+    o = app.offer
+    notify.send(db, user, "prefilled", i18n.pick(user, f"À toi de cliquer : {o.company}", f"Your turn to click: {o.company}"),
+                i18n.pick(user, f"Le formulaire {o.title} est rempli. Vérifie et clique « Envoyer » dans l'onglet ouvert.",
+                          f"The {o.title} form is filled in. Check it and click “Send” in the open tab."),
+                f"{get_settings().public_url}/#/candidatures/{app.id}", app.id, company=o.company, title=o.title)
 
 
 def after_submitted(db: Session, user: User, app: Application) -> None:
