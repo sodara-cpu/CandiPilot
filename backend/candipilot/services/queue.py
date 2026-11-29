@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -34,9 +34,14 @@ def enqueue(db: Session, kind: str, payload: dict | None = None, user_id: int | 
     return t
 
 
+URGENT_KINDS = ("prepare", "notify", "watch")
+
+
 def claim(db: Session) -> Task | None:
+    # Ce qui fait avancer une candidature passe avant le tri des offres (qui peut compter des milliers de tâches).
+    urgent = case((Task.kind.in_(URGENT_KINDS), 0), else_=1)
     q = (select(Task).where(Task.status == "queued", Task.run_after <= now())
-         .order_by(Task.run_after, Task.id).limit(1))
+         .order_by(urgent, Task.run_after, Task.id).limit(1))
     if dbmod.is_postgres():
         q = q.with_for_update(skip_locked=True)
     t = db.scalar(q)
