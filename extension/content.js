@@ -86,7 +86,7 @@
   function highlight(id) {
     const e = byId(id); if (!e) return;
     e.scrollIntoView({ block: 'center' });
-    e.style.outline = '3px solid #1E4D3A'; e.style.outlineOffset = '3px';
+    e.style.outline = '3px solid #172A46'; e.style.outlineOffset = '3px';
   }
   window.__candipilot = { snapshot, run, highlight };
 })();

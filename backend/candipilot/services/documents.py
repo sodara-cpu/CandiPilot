@@ -45,11 +45,11 @@ def guard_cv(tailored: dict, original: str) -> tuple[dict, list[str]]:
     return tailored, warnings
 
 
-_BASE = ParagraphStyle("b", fontName="Helvetica", fontSize=10, leading=13.5, textColor=colors.HexColor("#111418"))
+_BASE = ParagraphStyle("b", fontName="Helvetica", fontSize=10, leading=13.5, textColor=colors.HexColor("#101C2E"))
 _H1 = ParagraphStyle("h1", parent=_BASE, fontName="Helvetica-Bold", fontSize=18, leading=22)
-_H2 = ParagraphStyle("h2", parent=_BASE, fontName="Helvetica-Bold", fontSize=11, textColor=colors.HexColor("#1E4D3A"),
+_H2 = ParagraphStyle("h2", parent=_BASE, fontName="Helvetica-Bold", fontSize=11, textColor=colors.HexColor("#172A46"),
                      spaceBefore=8, spaceAfter=3)
-_SMALL = ParagraphStyle("s", parent=_BASE, fontSize=9, textColor=colors.HexColor("#5C6066"))
+_SMALL = ParagraphStyle("s", parent=_BASE, fontSize=9, textColor=colors.HexColor("#5E6B7D"))
 
 
 def _p(t: str, st=_BASE) -> Paragraph:

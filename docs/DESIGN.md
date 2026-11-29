@@ -34,19 +34,24 @@ viennent de la connaissance publique de ces produits et de Material Design 3, pa
 | Transparence sur ce qui est fait en ton nom | Airbnb (confiance), Teal et Simplify (suivi) | Fiche candidature : raisons, documents, historique, preuve |
 | Divulgation progressive | Notion | Règles par site et ajout d'annonce repliés par défaut |
 
-## 3. Direction artistique : « le dossier bien tenu »
+## 3. Direction artistique : « bureau privé »
 
-CandiPilot est un assistant de carrière, pas un robot. L'identité reprend l'univers concret de la candidature : le
-papier, l'encre, le tampon qui atteste l'envoi.
+CandiPilot est un assistant de carrière, pas un robot. Son identité s'inspire d'un bureau privé : papier blanc,
+encre bleu nuit, titres composés en romain, et le tampon qui atteste chaque envoi. Elle se distingue volontairement de
+WeSkool (vert profond, fond crème, grotesque en graisse 800, grandes cartes arrondies), avec laquelle la première
+version de CandiPilot partageait presque la même couleur d'action.
 
-- **Papier lumineux et encre verte** (`--bg`, `--ink`, `--primary`) : sérieux et calme, sans les violets et les
-  dégradés des produits génériques.
+- **Papier blanc froid et encre bleu nuit** (`--bg`, `--ink`, `--primary`) : la sobriété des services financiers
+  haut de gamme, sans violet, sans dégradé, sans crème.
+- **Titres en Newsreader** (romain) et texte en Public Sans : le contraste entre un titre éditorial et une interface
+  nette porte l'impression de qualité. Le romain sert aux titres de page et aux chiffres clés, jamais au texte courant.
 - **Le tampon bleu** (`.stamp`) est l'élément signature. Il n'apparaît que sur une candidature dont le site a confirmé
   la réception. Une seule animation l'accompagne, quand la fiche s'ouvre.
 - **L'ocre signale « à toi de jouer »** : c'est la seule couleur d'alerte courante. Le rouge est réservé aux erreurs
   et aux actions irréversibles.
-- **Des surfaces plutôt que des cartes** : bordures fines, aucune ombre sur les éléments posés, ombres réservées à ce
-  qui flotte (menu, modale, notification).
+- **Formes tenues** : rayons de 6 et 10 px, bordures fines, navigation marquée par un trait d'encre plutôt que par
+  une pastille remplie, ombres réservées à ce qui flotte (menu, modale, notification).
+- **Un seul bandeau nuit** sur la page d'accueil, pour la section des garanties : c'est le moment de confiance.
 - **Le ton** : tutoiement, phrases courtes, verbes d'action. Aucune promesse de résultat, aucun chiffre inventé.
 
 ## 4. Jetons (`web/assets/app.css`, bloc `:root`)
@@ -57,13 +62,14 @@ Toute valeur visuelle passe par un jeton : un composant ne contient jamais de co
 
 | Jeton | Valeur | Rôle | Contraste |
 |---|---|---|---|
-| `--bg` | #F7F9F8 | fond de page | |
-| `--surface` / `--surface-2` | #FFFFFF / #F0F3F1 | surfaces, remplissages discrets | |
-| `--ink` | #14302A | texte principal | 14,1:1 sur blanc |
-| `--ink-2` | #4A5C57 | texte secondaire | 7,1:1 |
-| `--ink-3` | #62726D | légendes, indications | 5,1:1 |
-| `--line` / `--line-2` | #DCE3E0 / #C5D0CB | séparateurs, bordures de champs | |
-| `--primary` | #1B4D3E | action principale | 9,6:1 avec texte blanc |
+| `--bg` | #F6F7F9 | fond de page | |
+| `--surface` / `--surface-2` | #FFFFFF / #EEF1F5 | surfaces, remplissages discrets | |
+| `--ink` | #101C2E | texte principal | 17,1:1 sur blanc |
+| `--ink-2` | #475467 | texte secondaire | 7,7:1 |
+| `--ink-3` | #5E6B7D | légendes, indications | 5,4:1 (4,8:1 sur `--surface-2`) |
+| `--line` / `--line-2` | #E1E5EB / #C9D0DA | séparateurs, bordures de champs | |
+| `--primary` | #172A46 | action principale, bandeau nuit | 14,4:1 avec texte blanc |
+| `--night-ink` / `--brass` | #C9D3E3 / #E0B567 | texte et coches sur le bandeau nuit | 9,6:1 / 7,5:1 |
 | `--stamp` / `--stamp-bg` | #2B4C9B / #E9EEF8 | envoyé, preuve, focus | 6,9:1 |
 | `--you` / `--you-bg` | #8F520F / #FBF1E3 | intervention attendue | 5,6:1 |
 | `--ok` / `--ok-bg` | #2E6B4F / #E6F1EB | actif, réussi | 5,5:1 |
@@ -71,13 +77,16 @@ Toute valeur visuelle passe par un jeton : un composant ne contient jamais de co
 
 ### Typographie
 
-Police **Public Sans** (licence SIL Open Font, hébergée dans `web/assets/`, 27 Ko, aucun appel à un service tiers).
-Elle est lisible en petite taille, sobre, et ses chiffres tabulaires alignent les compteurs.
+Deux familles sous licence SIL Open Font, hébergées dans `web/assets/` (aucun appel à un service tiers) :
+
+- **Newsreader** (58 Ko), romain dessiné pour l'écran : titres de page, titres de la page d'accueil, chiffres clés.
+  Elle n'est pas préchargée, pour ne pas retarder l'affichage du texte.
+- **Public Sans** (27 Ko) : tout le reste. Lisible en petite taille, chiffres tabulaires pour les compteurs.
 
 | Rôle | Jeton | Taille / interligne |
 |---|---|---|
-| Titre d'accueil | `--t-display` | 36 à 56 px / 1,04 |
-| Titre de page | `--t-headline` | 24 à 30 px / 1,2 |
+| Titre d'accueil | `--t-display` | Newsreader 40 à 60 px / 1,02 |
+| Titre de page | `--t-headline` | Newsreader 28 à 36 px / 1,12 |
 | Titre de section | `--t-title-l` | 21 px / 1,3 |
 | Titre de bloc | `--t-title` | 16 px / 1,4 |
 | Texte d'introduction | `--t-body-l` | 17 px / 1,6 |
@@ -88,7 +97,7 @@ Elle est lisible en petite taille, sobre, et ses chiffres tabulaires alignent le
 ### Espacements, rayons, ombres, mouvements
 
 - Espacements sur une grille de 4 px : `--s1` (4) à `--s9` (96).
-- Rayons : `--r1` 6 px (étiquettes), `--r2` 8 px (boutons, champs, puces), `--r3` 12 px (surfaces). Aucune pilule.
+- Rayons : `--r1` 6 px (étiquettes), `--r2` 6 px (boutons, champs, puces), `--r3` 10 px (surfaces). Aucune pilule.
 - Ombre unique `--shadow-float`, pour les éléments flottants seulement.
 - Mouvement : `--dur` 160 ms, courbe `--ease`. Tout est neutralisé si l'utilisateur demande moins d'animations.
 
@@ -163,10 +172,13 @@ Icônes : un seul jeu au trait (1,75 px), défini une fois dans `web/index.html`
 
 | Page | Avant (perf., access., bonnes prat.) | Après | LCP après | CLS | TBT |
 |---|---|---|---|---|---|
-| Accueil public | inexistante | 99 / 100 / 100 | 1,9 s | 0 | 0 ms |
+| Accueil public | inexistante | 99 / 100 / 100 | 2,1 s | 0,001 | 0 ms |
 | Connexion | 100 / 100 / 96 | 100 / 100 / 100 | 1,8 s | 0 | 0 ms |
-| Tableau de bord | 100 / 95 / 96 | 99 / 100 / 100 | 2,1 s | 0 | 0 ms |
+| Tableau de bord | 100 / 95 / 96 | 98 / 100 / 100 | 2,3 s | 0 | 10 ms |
 | Candidatures | 100 / 95 / 96 | 99 / 100 / 100 | 2,1 s | 0 | 0 ms |
+
+Mesures « après » prises avec l'identité « bureau privé » (police Newsreader comprise) pour l'accueil et le tableau de
+bord, et avec la version précédente pour la connexion et les candidatures.
 
 L'INP ne se mesure qu'avec de vrais utilisateurs. Le TBT, son indicateur de laboratoire, est à 0 ms. Ces chiffres
 sont pris sur un serveur local : en production (Render gratuit, mise en veille), le premier chargement sera plus lent.
