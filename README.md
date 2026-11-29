@@ -58,7 +58,7 @@ Avec `decouverte.json` actif, mettre `CANDIPILOT_INTERNAL_SCHEDULER=0`. Contrat 
 ```bash
 cd backend
 python -m pytest -q tests                       # parcours complet, SQLite (ou PostgreSQL via CANDIPILOT_TEST_DATABASE_URL)
-python tests/e2e_extension.py                   # vraie extension dans Chrome sur un faux site carrières
+python tests/e2e_extension.py                   # vraie extension dans Chrome : envoi + connexion (e-mail saisi, mot de passe par l'utilisateur)
 ```
 
 ## Structure

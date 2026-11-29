@@ -25,7 +25,7 @@ def _own(db: Session, user: User, app_id: int) -> Application:
 
 
 @router.get("/next")
-def next_job(db: Session = Depends(get_db), user: User = Depends(extension_user)):
+def next_job(db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
     return {"job": agent.next_job(db, user)}
 
 
@@ -35,24 +35,28 @@ class StepIn(BaseModel):
 
 
 @router.post("/step")
-def step(body: StepIn, db: Session = Depends(get_db), user: User = Depends(extension_user)):
+def step(body: StepIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
     return agent.step(db, user, _own(db, user, body.application_id), body.snapshot)
 
 
 @router.post("/watch")
-def watch(body: StepIn, db: Session = Depends(get_db), user: User = Depends(extension_user)):
+def watch(body: StepIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
     return agent.watch(db, user, _own(db, user, body.application_id), body.snapshot)
 
 
 class ResumeIn(BaseModel):
     application_id: int
+    in_place: bool = False      # l'extension garde l'onglet ouvert et continue elle-même
 
 
 @router.post("/resume")
-def resume(body: ResumeIn, db: Session = Depends(get_db), user: User = Depends(extension_user)):
+def resume(body: ResumeIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
     a = _own(db, user, body.application_id)
+    if body.in_place:
+        job = agent.resume_here(db, user, a)
+        return {"status": a.status.value, "job": job}
     agent.resume(db, user, a)
-    return {"status": a.status.value}
+    return {"status": a.status.value, "job": None}
 
 
 class ProofIn(BaseModel):
@@ -61,7 +65,7 @@ class ProofIn(BaseModel):
 
 
 @router.post("/proof")
-def proof(body: ProofIn, db: Session = Depends(get_db), user: User = Depends(extension_user)):
+def proof(body: ProofIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
     a = _own(db, user, body.application_id)
     if a.status != AppStatus.submitted:
         raise HTTPException(409, "Pas de capture sans envoi confirmé.")
@@ -75,7 +79,7 @@ def proof(body: ProofIn, db: Session = Depends(get_db), user: User = Depends(ext
 
 
 @router.get("/file/{doc_id}")
-def file(doc_id: int, db: Session = Depends(get_db), user: User = Depends(extension_user)):
+def file(doc_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
     doc = db.get(Document, doc_id)
     if not doc or doc.user_id != user.id or doc.kind not in ("cv", "tailored_cv", "letter"):
         raise HTTPException(404, "Document introuvable.")
@@ -85,7 +89,7 @@ def file(doc_id: int, db: Session = Depends(get_db), user: User = Depends(extens
 # ---------------------------------------------------------------- n8n
 
 @hooks.post("/discover-all")
-def discover_all(db: Session = Depends(get_db)):
+def discover_all(db: Session = Depends(get_db, scope="function")):
     """Appelé par le workflow n8n planifié : lance la découverte pour chaque utilisateur actif."""
     users = db.scalars(select(User).where(User.paused.is_(False))).all()
     for u in users:
@@ -94,7 +98,7 @@ def discover_all(db: Session = Depends(get_db)):
 
 
 @hooks.get("/digest")
-def digest(db: Session = Depends(get_db)):
+def digest(db: Session = Depends(get_db, scope="function")):
     """Résumé par utilisateur pour un e-mail récapitulatif envoyé par n8n."""
     out = []
     for u in db.scalars(select(User)).all():
@@ -110,7 +114,7 @@ def digest(db: Session = Depends(get_db)):
 
 
 @hooks.get("/notifications")
-def pending_notifications(limit: int = 50, db: Session = Depends(get_db)):
+def pending_notifications(limit: int = 50, db: Session = Depends(get_db, scope="function")):
     """Mode relève : notifications en attente, à envoyer par n8n (une par élément)."""
     rows = db.scalars(select(Event).where(Event.kind == "notify").order_by(Event.id).limit(2000)).all()
     out = [{"id": e.id, **(e.data.get("payload") or {})} for e in rows if (e.data or {}).get("pending")]
@@ -122,7 +126,7 @@ class AckIn(BaseModel):
 
 
 @hooks.post("/notifications/ack")
-def ack_notifications(body: AckIn, db: Session = Depends(get_db)):
+def ack_notifications(body: AckIn, db: Session = Depends(get_db, scope="function")):
     """n8n confirme l'envoi : les notifications ne seront plus renvoyées."""
     n = 0
     for e in db.scalars(select(Event).where(Event.id.in_(body.ids), Event.kind == "notify")).all():

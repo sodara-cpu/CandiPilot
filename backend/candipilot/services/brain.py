@@ -109,8 +109,9 @@ Règles absolues :
   de réponse dans ces informations : next=need_user avec la question exacte.
 - Questions facultatives sensibles (genre, origine, handicap, données d'égalité des chances) : choisis
   « Je préfère ne pas répondre » si l'option existe, sinon laisse vide.
-- Ne remplis JAMAIS un champ de mot de passe. Page de connexion ou de création de compte : page_state=login_required,
-  next=need_user (le candidat se connecte lui-même).
+- Ne remplis JAMAIS un champ de mot de passe. Page de connexion ou de création de compte : remplis le champ
+  e-mail / identifiant avec l'e-mail du candidat (fill), puis page_state=login_required, next=need_user : le candidat
+  saisit lui-même son mot de passe. S'il faut choisir entre « se connecter » et « créer un compte », reste sur la connexion.
 - Ne tente jamais de résoudre ou contourner un CAPTCHA ou une vérification anti-robot : page_state=captcha, next=need_user.
 - Page de description d'offre : clique le bouton qui ouvre le formulaire (« Postuler », « Apply »…), next=continue.
 - Formulaire en plusieurs étapes : remplis l'étape, puis clique « Suivant/Continuer », next=continue.
@@ -206,7 +207,11 @@ class FakeBrain:
         if sig.get("captcha"):
             return {"page_state": "captcha", "thought": "CAPTCHA", "actions": [], "next": "need_user"}
         if sig.get("password"):
-            return {"page_state": "login_required", "thought": "Connexion", "actions": [], "next": "need_user"}
+            email = (context.get("candidate") or {}).get("email", "")
+            acts = [{"type": "fill", "target": e["id"], "value": email} for e in els
+                    if e.get("tag") == "input" and e.get("type") in ("email", "text") and not e.get("value")
+                    and any(k in f"{e.get('label', '')} {e.get('name', '')}".lower() for k in ("mail", "identifiant", "user", "login"))]
+            return {"page_state": "login_required", "thought": "Connexion : e-mail saisi", "actions": acts, "next": "need_user"}
         if any(k in text for k in ("merci pour votre candidature", "candidature a bien été", "application received", "thank you for applying")):
             return {"page_state": "confirmation", "thought": "Confirmation", "actions": [], "next": "done",
                     "confirmation_text": snapshot.get("text", "")[:200]}

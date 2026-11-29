@@ -30,7 +30,7 @@ def _set_cookie(resp: Response, token: str) -> None:
 
 
 @router.post("/auth/signup", status_code=201)
-def signup(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)):
+def signup(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db, scope="function")):
     login_limiter.check(request.client.host if request.client else "?")
     email = body.email.strip().lower()
     if not EMAIL.match(email):
@@ -38,7 +38,7 @@ def signup(body: Credentials, request: Request, response: Response, db: Session 
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(409, "Un compte existe déjà avec cette adresse.")
     user = User(email=email, password_hash=hash_password(body.password), daily_limit=get_settings().default_daily_limit)
-    user.profile, user.preferences = Profile(), Preferences()
+    user.profile, user.preferences = Profile(contact_email=email), Preferences()
     db.add(user)
     db.flush()
     _set_cookie(response, new_session(db, user))
@@ -46,7 +46,7 @@ def signup(body: Credentials, request: Request, response: Response, db: Session 
 
 
 @router.post("/auth/login")
-def login(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db)):
+def login(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db, scope="function")):
     login_limiter.check(f"{request.client.host if request.client else '?'}:{body.email.lower()}")
     user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
     if not user or not verify_password(body.password, user.password_hash):
@@ -56,20 +56,20 @@ def login(body: Credentials, request: Request, response: Response, db: Session =
 
 
 @router.post("/auth/logout")
-def logout(request: Request, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def logout(request: Request, response: Response, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     drop_session(db, request.cookies.get(COOKIE, ""))
     response.delete_cookie(COOKIE, path="/")
     return {"ok": True}
 
 
 @router.post("/auth/extension-token")
-def extension_token(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def extension_token(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     """Jeton à coller dans l'extension (affiché une seule fois)."""
     return {"token": new_session(db, user, kind="extension")}
 
 
 @router.delete("/me")
-def delete_account(response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def delete_account(response: Response, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     db.delete(user)          # cascade : profil, documents, offres, candidatures, journal
     response.delete_cookie(COOKIE, path="/")
     return {"ok": True}
@@ -80,7 +80,8 @@ def me(user: User = Depends(current_user)):
     p, pr = user.profile, user.preferences
     return {"id": user.id, "email": user.email, "submit_mode": user.submit_mode.value, "daily_limit": user.daily_limit,
             "paused": user.paused, "notify_email": user.notify_email, "telegram_chat_id": user.telegram_chat_id,
-            "profile": {"first_name": p.first_name, "last_name": p.last_name, "phone": p.phone, "city": p.city,
+            "profile": {"first_name": p.first_name, "last_name": p.last_name, "contact_email": p.contact_email or user.email,
+                        "phone": p.phone, "city": p.city,
                         "linkedin_url": p.linkedin_url, "availability": p.availability, "answers": p.answers or {},
                         "has_cv": bool(p.cv_text), "letter_template": p.letter_template},
             "preferences": {"jobs": pr.jobs, "locations": pr.locations, "contracts": pr.contracts,
@@ -90,6 +91,7 @@ def me(user: User = Depends(current_user)):
 class ProfileIn(BaseModel):
     first_name: str = ""
     last_name: str = ""
+    contact_email: str = ""
     phone: str = ""
     city: str = ""
     linkedin_url: str = ""
@@ -100,13 +102,15 @@ class ProfileIn(BaseModel):
 
 @router.put("/profile")
 def put_profile(body: ProfileIn, user: User = Depends(current_user)):
-    for k, v in body.model_dump().items():
+    if body.contact_email and not EMAIL.match(body.contact_email.strip()):
+        raise HTTPException(422, "E-mail de candidature invalide.")
+    for k, v in body.model_dump(exclude_unset=True).items():
         setattr(user.profile, k, v.strip() if isinstance(v, str) else {q.strip(): a.strip() for q, a in v.items() if q.strip()})
     return {"ok": True}
 
 
 @router.post("/profile/cv")
-async def upload_cv(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(current_user)):
+async def upload_cv(file: UploadFile = File(...), db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     data = await file.read()
     try:
         text = documents.pdf_text(data)
@@ -155,7 +159,7 @@ def put_settings(body: SettingsIn, user: User = Depends(current_user)):
 
 
 @router.get("/sites")
-def get_sites(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def get_sites(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     return sites.registry(db, user.id)
 
 
@@ -165,7 +169,7 @@ class SiteIn(BaseModel):
 
 
 @router.put("/sites")
-def put_site(body: SiteIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def put_site(body: SiteIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     dom = sites.domain_of(body.domain if "://" in body.domain else "https://" + body.domain)
     if not dom:
         raise HTTPException(422, "Domaine invalide.")
@@ -178,7 +182,7 @@ def put_site(body: SiteIn, db: Session = Depends(get_db), user: User = Depends(c
 
 
 @router.get("/documents/{doc_id}")
-def get_document(doc_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def get_document(doc_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     doc = db.get(Document, doc_id)
     if not doc or doc.user_id != user.id:
         raise HTTPException(404, "Document introuvable.")

@@ -73,8 +73,8 @@ def _need_user(db: Session, user: User, app: Application, reason: str, detail: s
     app.proof = {**app.proof, "resume_url": url}
     pipeline.transition(db, app, AppStatus.needs_user, f"Intervention requise : {reason}", detail=detail[:300])
     pipeline.notify_needs_user(db, user, app)
-    return _stop(app, "needs_user", {"login": "Connecte-toi dans cet onglet, puis clique « Reprendre ».",
-                                     "captcha": "Fais la vérification dans cet onglet, puis clique « Reprendre ».",
+    return _stop(app, "needs_user", {"login": "Ton e-mail est saisi : entre ton mot de passe dans cet onglet. CandiPilot reprend tout seul.",
+                                     "captcha": "Fais la vérification dans cet onglet. CandiPilot reprend tout seul.",
                                      "question": f"Réponds à la question dans CandiPilot : {detail}"}.get(reason, detail),
                  keep_tab=reason in ("login", "captcha"))
 
@@ -104,8 +104,6 @@ def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
                                              "thought": (decision.get("thought") or "")[:200]}])[-12:]
     pipeline.journal(db, user.id, "agent_step", decision.get("thought", ""), app.id, state=state, next=nxt, url=url[:300])
 
-    if state == "login_required" or (sig.get("password") and nxt != "done"):
-        return _need_user(db, user, app, "login", f"Connexion requise sur {sites.domain_of(url)}", url)
     if state == "captcha":
         return _need_user(db, user, app, "captcha", "Vérification anti-robot", url)
 
@@ -123,6 +121,11 @@ def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
             continue
         actions.append({k: a[k] for k in ("type", "target", "value", "file") if k in a})
 
+    if state == "login_required" or (sig.get("password") and nxt != "done"):
+        # Seuls les champs e-mail / identifiant sont remplis ; le mot de passe reste à l'utilisateur.
+        safe = [a for a in actions if a["type"] == "fill" and elements[a["target"]].get("type") in ("email", "text")]
+        return {**_need_user(db, user, app, "login", f"Connexion requise sur {sites.domain_of(url)}", url), "actions": safe,
+                "watch_login": True}
     if nxt == "need_user":
         q = decision.get("question_for_user") or "Information manquante"
         return {**_need_user(db, user, app, "question", q, url), "actions": actions}
@@ -200,10 +203,25 @@ def resume(db: Session, user: User, app: Application, answer: str = "") -> None:
         pipeline.transition(db, app, AppStatus.queued, "Relancée après intervention")
 
 
+def resume_here(db: Session, user: User, app: Application) -> dict | None:
+    """L'extension a vu l'obstacle disparaître (connexion faite, vérification passée) : on continue dans le même onglet."""
+    if app.status != AppStatus.needs_user or app.needs_user_reason not in ("login", "captcha"):
+        return None
+    app.needs_user_reason, app.needs_user_detail = "", ""
+    pipeline.transition(db, app, AppStatus.applying, "Reprise automatique après intervention")
+    return {"application_id": app.id, "url": app.proof.get("resume_url") or app.offer.url, "company": app.offer.company,
+            "title": app.offer.title, "files": {k: v for k, v in (("cv", app.tailored_cv_id or (user.profile.cv_document_id if user.profile else None)),
+                                                                     ("letter", app.letter_id)) if v}}
+
+
 def user_confirmed_sent(db: Session, user: User, app: Application) -> None:
-    """Site « prefill » : l'utilisateur déclare avoir cliqué. Sans page de confirmation lue, statut « incertaine »."""
+    """L'utilisateur déclare avoir envoyé. Sur un formulaire qu'il vient de soumettre : « à vérifier » tant que la
+    confirmation n'est pas lue. Sur une candidature « à vérifier » : il confirme, la preuve porte sa déclaration."""
     if app.status in (AppStatus.prefilled, AppStatus.needs_user):
         pipeline.transition(db, app, AppStatus.uncertain, "Envoi déclaré par l'utilisateur, à confirmer")
+    elif app.status == AppStatus.uncertain:
+        app.proof = {**app.proof, "declared_by_user": True, "at": now().isoformat()}
+        pipeline.transition(db, app, AppStatus.submitted, "Envoi confirmé par l'utilisateur")
 
 
 def open_for_user(db: Session, user: User) -> list[Application]:

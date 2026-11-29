@@ -94,10 +94,29 @@ def test_captcha_et_connexion_notifient_puis_reprise(client, sent, monkeypatch, 
     assert client.post("/api/agent/resume", headers=ext, json={"application_id": aid}).json()["status"] == "queued"
     job = client.get("/api/agent/next", headers=ext).json()["job"]
     login = {"url": "https://boards.greenhouse.io/login", "text": "Sign in", "signals": {"password": True},
-             "elements": [{"id": "p", "tag": "input", "type": "password", "label": "Password"}]}
+             "elements": [{"id": "u", "tag": "input", "type": "email", "label": "E-mail"},
+                          {"id": "p", "tag": "input", "type": "password", "label": "Password"}]}
     r = client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": login}).json()
-    assert r["status"] == "needs_user" and r["keep_tab"]
+    assert r["status"] == "needs_user" and r["keep_tab"] and r["watch_login"]
+    assert r["actions"] == [{"type": "fill", "target": "u", "value": "captcha@test.fr"}]   # e-mail saisi
     assert all(a.get("target") != "p" for a in r["actions"])                 # jamais de mot de passe
+    # L'utilisateur tape son mot de passe ; l'extension voit la connexion faite et reprend dans le même onglet.
+    r = client.post("/api/agent/resume", headers=ext, json={"application_id": job["application_id"], "in_place": True}).json()
+    assert r["status"] == "applying" and r["job"]["url"] == "https://boards.greenhouse.io/login"
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": DONE}).json()
+    assert r["status"] == "submitted"
+
+
+def test_email_de_candidature_distinct(client, sent, monkeypatch, fake_sources):
+    ext = _signup(client, "compte@test.fr")
+    client.put("/api/profile", json={"contact_email": "candidatures@test.fr"})
+    assert client.get("/api/me").json()["profile"]["contact_email"] == "candidatures@test.fr"
+    assert client.get("/api/me").json()["profile"]["first_name"] == "Camille"          # mise à jour partielle
+    assert client.put("/api/profile", json={"contact_email": "pas-un-email"}).status_code == 422
+    _discover(client, monkeypatch, fake_sources)
+    job = client.get("/api/agent/next", headers=ext).json()["job"]
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": FORM}).json()
+    assert {"type": "fill", "target": "e3", "value": "candidatures@test.fr"} in r["actions"]
 
 
 def test_question_sans_reponse_puis_memorisee(client, sent, monkeypatch, fake_sources):

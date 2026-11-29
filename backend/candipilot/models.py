@@ -78,6 +78,8 @@ class Profile(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     first_name: Mapped[str] = mapped_column(String(100), default="")
     last_name: Mapped[str] = mapped_column(String(100), default="")
+    # E-mail saisi dans les formulaires et sur les pages de connexion des sites (peut différer de l'e-mail du compte).
+    contact_email: Mapped[str] = mapped_column(String(320), default="")
     phone: Mapped[str] = mapped_column(String(40), default="")
     city: Mapped[str] = mapped_column(String(120), default="")
     linkedin_url: Mapped[str] = mapped_column(String(300), default="")

@@ -36,6 +36,10 @@ FORM = """<html><body><h1>Candidature : Analyste financier</h1>
 <label for="em">E-mail</label><input id="em" name="email" type="email" required>
 <label for="cv">CV</label><input id="cv" name="resume" type="file" required>
 <button type="submit">Submit application</button></form></body></html>"""
+JOB2 = """<html><body><h1>Contrôleur de gestion</h1><a href="/login" role="button">Postuler</a></body></html>"""
+LOGIN = """<html><body><h1>Connexion à votre espace candidat</h1>
+<form method="post" action="/login"><label for="u">E-mail</label><input id="u" name="email" type="email">
+<label for="p">Mot de passe</label><input id="p" name="password" type="password"><button type="submit">Se connecter</button></form></body></html>"""
 THANKS = "<html><body><h1>Thank you for applying to Acme!</h1><p>Your application has been received.</p></body></html>"
 
 
@@ -50,10 +54,16 @@ class Site(BaseHTTPRequestHandler):
         self.wfile.write(html.encode())
 
     def do_GET(self):
-        self._send({"/job": JOB, "/apply": FORM, "/merci": THANKS}.get(self.path, "introuvable"))
+        self._send({"/job": JOB, "/apply": FORM, "/merci": THANKS, "/job2": JOB2, "/login": LOGIN}.get(self.path, "introuvable"))
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path == "/login":
+            received["login"] = body
+            self.send_response(303)
+            self.send_header("Location", "/apply")
+            self.end_headers()
+            return
         received["raw"] = body
         self.send_response(303)
         self.send_header("Location", "/merci")
@@ -102,7 +112,7 @@ def main() -> int:
                 args=[f"--disable-extensions-except={ROOT / 'extension'}", f"--load-extension={ROOT / 'extension'}", "--no-sandbox"])
             sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
             sw.evaluate("cfg => chrome.storage.local.set(cfg)", {"api": f"http://127.0.0.1:{API}", "token": token})
-            sw.evaluate("tick()")
+            sw.evaluate("() => { tick(); return 0; }")
             status = ""
             for _ in range(120):
                 a = c.get(f"/api/applications/{apps[0]['id']}").json()
@@ -111,13 +121,59 @@ def main() -> int:
                     break
                 time.sleep(0.5)
             ctx.close()
-        print("  étapes :", [e["message"] for e in a["events"] if e["kind"] in ("agent_step", "status")])
+        print("  étapes :", [(e["message"], e["data"].get("detail") or e["data"].get("state")) for e in a["events"] if e["kind"] in ("agent_step", "status")])
         assert status == "submitted", f"statut final {status} : {a.get('error')}"
         raw = received.get("raw", b"")
         assert b"Camille" in raw and b"e2e@test.fr" in raw and b'filename="CV_' in raw and b"%PDF" in raw
         print("✓ formulaire envoyé par l'extension (prénom, e-mail, CV PDF joint)")
         assert "Thank you" in a["proof"]["confirmation_text"] and a["proof"].get("screenshot_id")
         print("✓ confirmation lue et capture de preuve enregistrée")
+
+        # Scénario 2 : le site exige une connexion. L'e-mail est saisi par CandiPilot, l'utilisateur ne tape que son mot de passe.
+        received.clear()
+        o2 = c.post("/api/offers", json={"url": f"http://127.0.0.1:{SITE}/job2", "title": "Analyste financier senior", "company": "Bravant",
+                                         "location": "Paris", "description": "Analyste financier"}).json()
+        for _ in range(60):
+            a2 = [x for x in c.get("/api/applications").json() if x["offer"]["company"] == "Bravant"]
+            if a2 and a2[0]["status"] == "queued":
+                break
+            time.sleep(0.5)
+        aid = a2[0]["id"]
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                f"{tmp}/chrome", executable_path=os.environ.get("CHROME", "/usr/bin/google-chrome"), headless=True,
+                args=[f"--disable-extensions-except={ROOT / 'extension'}", f"--load-extension={ROOT / 'extension'}", "--no-sandbox"])
+            sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
+            sw.evaluate("() => { tick(); return 0; }")
+            # Playwright ne voit pas les onglets ouverts par l'extension : on joue l'utilisateur via l'API des onglets.
+            find = """async () => {
+              const [t] = await chrome.tabs.query({ url: 'http://127.0.0.1/login*' });
+              if (!t) return null;
+              const [r] = await chrome.scripting.executeScript({ target: { tabId: t.id },
+                func: () => ({ u: document.getElementById('u').value, p: document.getElementById('p').value }) });
+              return { id: t.id, ...r.result };
+            }"""
+            state = None
+            for _ in range(60):
+                if c.get(f"/api/applications/{aid}").json()["status"] == "needs_user":
+                    state = sw.evaluate(find)
+                    if state:
+                        break
+                time.sleep(0.5)
+            assert state, "la page de connexion n a pas été atteinte"
+            assert state["u"] == "e2e@test.fr" and state["p"] == "", state
+            print("✓ connexion demandée : e-mail saisi par CandiPilot, mot de passe vide")
+            sw.evaluate("""async (id) => { await chrome.scripting.executeScript({ target: { tabId: id }, func: () => {
+                document.getElementById('p').value = 'secret-utilisateur'; document.querySelector('form').submit(); } }); return 0; }""", state["id"])
+            for _ in range(80):
+                a = c.get(f"/api/applications/{aid}").json()
+                if a["status"] in ("submitted", "failed", "uncertain"):
+                    break
+                time.sleep(0.5)
+            ctx.close()
+        assert a["status"] == "submitted", a["status"]
+        assert b"secret-utilisateur" in received.get("login", b"") and b"secret" not in json.dumps(a).encode()
+        print("✓ reprise automatique après connexion, candidature envoyée ; le mot de passe n'est jamais passé par CandiPilot")
         return 0
     finally:
         for pr in procs:

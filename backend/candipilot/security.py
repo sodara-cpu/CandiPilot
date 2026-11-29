@@ -60,7 +60,7 @@ def _user_from_token(db: Session, token: str, kind: str) -> User | None:
     return db.get(User, s.user_id)
 
 
-def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+def current_user(request: Request, db: Session = Depends(get_db, scope="function")) -> User:
     """Utilisateur du site (cookie HttpOnly). Les requêtes qui modifient exigent l'en-tête X-CandiPilot (anti-CSRF)."""
     user = _user_from_token(db, request.cookies.get(COOKIE, ""), "web")
     if not user:
@@ -70,7 +70,7 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     return user
 
 
-def extension_user(authorization: str = Header(""), db: Session = Depends(get_db)) -> User:
+def extension_user(authorization: str = Header(""), db: Session = Depends(get_db, scope="function")) -> User:
     """Utilisateur de l'extension (jeton « Bearer » dédié, révocable)."""
     token = authorization.removeprefix("Bearer ").strip()
     user = _user_from_token(db, token, "extension")

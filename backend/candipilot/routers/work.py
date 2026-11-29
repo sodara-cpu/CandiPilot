@@ -30,13 +30,13 @@ def _app(a: Application) -> dict:
 
 
 @router.post("/discover")
-def discover(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def discover(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     t = queue.enqueue(db, "discover", {}, user.id, dedupe_key=f"discover:{user.id}")
     return {"task_id": t.id if t else None}
 
 
 @router.get("/offers")
-def offers(min_score: int = 0, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def offers(min_score: int = 0, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     rows = db.scalars(select(Offer).where(Offer.user_id == user.id, func.coalesce(Offer.score, 0) >= min_score)
                       .order_by(Offer.score.desc().nulls_last(), Offer.id.desc()).limit(300)).all()
     return [_offer(o) for o in rows]
@@ -51,7 +51,7 @@ class OfferIn(BaseModel):
 
 
 @router.post("/offers", status_code=201)
-def add_offer(body: OfferIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def add_offer(body: OfferIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     """Offre ajoutée à la main (lien trouvé ailleurs) : elle passe dans le même circuit."""
     if not body.url.startswith(("http://", "https://")):
         raise HTTPException(422, "Lien invalide.")
@@ -68,7 +68,7 @@ def add_offer(body: OfferIn, db: Session = Depends(get_db), user: User = Depends
 
 
 @router.get("/applications")
-def applications(status: str = "", db: Session = Depends(get_db), user: User = Depends(current_user)):
+def applications(status: str = "", db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     q = select(Application).where(Application.user_id == user.id)
     if status:
         q = q.where(Application.status == AppStatus(status))
@@ -83,7 +83,7 @@ def _own(db: Session, user: User, app_id: int) -> Application:
 
 
 @router.get("/applications/{app_id}")
-def application(app_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def application(app_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     a = _own(db, user, app_id)
     events = db.scalars(select(Event).where(Event.application_id == a.id).order_by(Event.id)).all()
     return _app(a) | {"letter_text": a.letter_text, "events": [
@@ -102,35 +102,35 @@ def _act(fn):
 
 
 @router.post("/applications/{app_id}/validate")
-def validate(app_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def validate(app_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     a = _own(db, user, app_id)
     _act(lambda: pipeline.validate(db, user, a))
     return _app(a)
 
 
 @router.post("/applications/{app_id}/skip")
-def skip(app_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def skip(app_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     a = _own(db, user, app_id)
     _act(lambda: pipeline.transition(db, a, AppStatus.skipped, "Ignorée par l'utilisateur"))
     return _app(a)
 
 
 @router.post("/applications/{app_id}/resume")
-def resume(app_id: int, body: ResumeIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def resume(app_id: int, body: ResumeIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     a = _own(db, user, app_id)
     _act(lambda: agent.resume(db, user, a, body.answer))
     return _app(a)
 
 
 @router.post("/applications/{app_id}/confirm-sent")
-def confirm_sent(app_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def confirm_sent(app_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     a = _own(db, user, app_id)
     _act(lambda: agent.user_confirmed_sent(db, user, a))
     return _app(a)
 
 
 @router.get("/dashboard")
-def dashboard(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def dashboard(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     counts = dict(db.execute(select(Application.status, func.count()).where(Application.user_id == user.id)
                              .group_by(Application.status)).all())
     return {"offers": db.scalar(select(func.count(Offer.id)).where(Offer.user_id == user.id)) or 0,

@@ -21,7 +21,7 @@ def _make_engine(url: str):
         url = "postgresql+psycopg://" + url[len("postgresql://"):]
     kwargs = {"pool_pre_ping": True}
     if url.startswith("sqlite"):
-        kwargs["connect_args"] = {"check_same_thread": False}
+        kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}   # site + worker écrivent en même temps
     eng = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
         @event.listens_for(eng, "connect")
@@ -62,6 +62,8 @@ def session_scope() -> Iterator[Session]:
 
 
 def get_db() -> Iterator[Session]:
+    """Session par requête. À déclarer avec scope="function" : la validation (commit) a lieu AVANT l'envoi de la
+    réponse, sinon une écriture refusée passerait inaperçue alors que le navigateur a reçu « 200 »."""
     s = SessionLocal()
     try:
         yield s

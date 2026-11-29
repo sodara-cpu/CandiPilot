@@ -35,7 +35,7 @@ ALLOWED = {
                          AppStatus.uncertain, AppStatus.failed, AppStatus.skipped, AppStatus.queued},
     AppStatus.needs_user: {AppStatus.queued, AppStatus.applying, AppStatus.skipped, AppStatus.submitted, AppStatus.failed},
     AppStatus.prefilled: {AppStatus.applying, AppStatus.submitted, AppStatus.uncertain, AppStatus.skipped, AppStatus.queued},
-    AppStatus.uncertain: {AppStatus.submitted, AppStatus.failed, AppStatus.queued},
+    AppStatus.uncertain: {AppStatus.submitted, AppStatus.failed, AppStatus.queued, AppStatus.skipped},
     AppStatus.failed: {AppStatus.queued, AppStatus.skipped},
     AppStatus.submitted: set(),
     AppStatus.skipped: {AppStatus.queued},
@@ -60,7 +60,7 @@ def transition(db: Session, app: Application, to: AppStatus, message: str = "", 
 
 def candidate_dict(user: User) -> dict:
     p = user.profile
-    return {"first_name": p.first_name, "last_name": p.last_name, "email": user.email, "phone": p.phone,
+    return {"first_name": p.first_name, "last_name": p.last_name, "email": p.contact_email or user.email, "phone": p.phone,
             "city": p.city, "linkedin_url": p.linkedin_url, "availability": p.availability} if p else {"email": user.email}
 
 
@@ -166,7 +166,7 @@ def run_prepare(db: Session, user: User, app: Application) -> None:
     if not prof or not prof.cv_text:
         journal(db, user.id, "blocked", "CV manquant : ajoute ton CV pour lancer les candidatures.", app.id)
         return
-    transition(db, app, AppStatus.preparing)
+    transition(db, app, AppStatus.preparing, "Préparation du CV et de la lettre")
     level = sites.level_for(db, user.id, offer.url)
     app.site_level = level.value
     if level == SiteLevel.forbidden:
@@ -203,7 +203,9 @@ def validate(db: Session, user: User, app: Application) -> None:
 
 def notify_needs_user(db: Session, user: User, app: Application) -> None:
     o = app.offer
-    texts = {"login": f"Connecte-toi sur {sites.domain_of(app.proof.get('url') or o.url)} pour que je puisse postuler chez {o.company}.",
+    dom = sites.domain_of(app.proof.get("resume_url") or o.url)
+    texts = {"login": f"{dom} demande une connexion pour ta candidature chez {o.company}. Ton e-mail est déjà saisi : "
+                      f"il ne reste que ton mot de passe, dans l'onglet ouvert. La candidature reprend toute seule ensuite.",
              "captcha": f"Une vérification anti-robot bloque ta candidature chez {o.company}. Fais-la, je reprends ensuite.",
              "question": f"Le formulaire {o.company} pose une question à laquelle je n'ai pas de réponse : « {app.needs_user_detail} »."}
     notify.send(db, user, "needs_user", f"CandiPilot : action requise ({o.company})",

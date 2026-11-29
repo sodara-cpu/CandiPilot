@@ -79,31 +79,52 @@ async function watchConfirmation(tabId, appId) {
   }
 }
 
+// L'utilisateur saisit son mot de passe (ou passe la vérification) : dès que l'obstacle disparaît, on reprend ici.
+async function waitObstacleGone(tabId, appId) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < WATCH_MAX_MS) {
+    await sleep(3000);
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) return null;
+    if (tab.status !== 'complete') continue;
+    const s = await snap(tabId).catch(() => null);
+    if (!s || s.signals.password || s.signals.captcha) continue;
+    const r = await api('/api/agent/resume', { application_id: appId, in_place: true }).catch(() => null);
+    return r && r.job;
+  }
+  return null;
+}
+
+async function drive(tab, job, files) {
+  for (let i = 0; i < 40; i++) {
+    await waitLoaded(tab.id);
+    const s = await snap(tab.id);
+    const r = await api('/api/agent/step', { application_id: job.application_id, snapshot: s });
+    if (r.actions?.length) await inPage(tab.id, (a, f) => window.__candipilot.run(a, f), [r.actions, files]);
+    if (r.highlight) await inPage(tab.id, (id) => window.__candipilot.highlight(id), [r.highlight]);
+    if (!r.stop) { await sleep(STEP_PAUSE_MS); continue; }
+    if (r.status === 'submitted') {
+      if (r.capture_proof) await proof(tab.id, job.application_id);
+      await chrome.tabs.remove(tab.id);
+    } else if (r.status === 'needs_user') {
+      if (!r.keep_tab) { await chrome.tabs.remove(tab.id); notifyUser(job.application_id, `Question : ${job.company}`, r.message, false); return; }
+      await chrome.tabs.update(tab.id, { active: true });
+      notifyUser(job.application_id, `Action requise : ${job.company}`, r.message, true);
+      const again = await waitObstacleGone(tab.id, job.application_id);
+      if (again) return drive(tab, again, files);
+    } else if (r.status === 'prefilled') {
+      await chrome.tabs.update(tab.id, { active: true });
+      notifyUser(job.application_id, `À toi de cliquer : ${job.company}`, r.message, false);
+      watchConfirmation(tab.id, job.application_id);
+    } else if (!r.keep_tab) await chrome.tabs.remove(tab.id);
+    return;
+  }
+}
+
 async function runJob(job) {
   const files = await loadFiles(job.files);
   const tab = await chrome.tabs.create({ url: job.url, active: false });
-  try {
-    for (let i = 0; i < 40; i++) {
-      await waitLoaded(tab.id);
-      const s = await snap(tab.id);
-      const r = await api('/api/agent/step', { application_id: job.application_id, snapshot: s });
-      if (r.actions?.length) await inPage(tab.id, (a, f) => window.__candipilot.run(a, f), [r.actions, files]);
-      if (r.highlight) await inPage(tab.id, (id) => window.__candipilot.highlight(id), [r.highlight]);
-      if (!r.stop) { await sleep(STEP_PAUSE_MS); continue; }
-      if (r.status === 'submitted') { if (r.capture_proof) await proof(tab.id, job.application_id); await chrome.tabs.remove(tab.id); }
-      else if (r.status === 'needs_user') {
-        if (r.keep_tab) await chrome.tabs.update(tab.id, { active: true }); else await chrome.tabs.remove(tab.id);
-        notifyUser(job.application_id, `Action requise : ${job.company}`, r.message, r.keep_tab);
-      } else if (r.status === 'prefilled') {
-        await chrome.tabs.update(tab.id, { active: true });
-        notifyUser(job.application_id, `À toi de cliquer : ${job.company}`, r.message, false);
-        watchConfirmation(tab.id, job.application_id);       // en parallèle : on n'attend pas l'utilisateur
-      } else if (!r.keep_tab) await chrome.tabs.remove(tab.id);
-      return;
-    }
-  } catch (e) {
-    console.warn('[CandiPilot]', e);
-  }
+  try { await drive(tab, job, files); } catch (e) { console.warn('[CandiPilot]', e); }
 }
 
 async function tick() {
