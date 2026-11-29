@@ -29,6 +29,10 @@ function tr(text, depth = 0) {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text), core = m[2].replace(/\s+/g, " ");
   if (!/[A-Za-zÀ-ÿ]/.test(core)) return text;
   let out = I18N.exact.get(core);
+  if (out == null && /^[a-zà-ÿ]/.test(core)) {            // « Pilote : analyse en pause » (libellé mis en minuscules)
+    const up = I18N.exact.get(core[0].toUpperCase() + core.slice(1));
+    if (up) out = up[0].toLowerCase() + up.slice(1);
+  }
   if (out == null) {                                      // « 3 offres trouvées » : nombre + texte connu
     const n = /^([\d\u202f\u00a0 .,]+)\s(.+)$/.exec(core);
     if (n && I18N.exact.has(n[2])) out = `${n[1]} ${I18N.exact.get(n[2])}`;
@@ -738,9 +742,9 @@ const JOB_IDEAS = [
 ];
 const ideasHtml = (jobs) => {
   const on = new Set(jobs.map((j) => j.toLowerCase()));
-  return `<div class="field" data-ideas="jobs"><span class="label">Choisis tes métiers en un clic</span>
+  return `<details class="field ideas" data-ideas="jobs" ${jobs.length ? "" : "open"}><summary><span class="label">Choisis tes métiers en un clic</span>${icon("arrow-left", "ico-s chev")}</summary>
     ${JOB_IDEAS.map(([g, xs]) => `<div class="idea-group"><span class="caption">${g}</span><div class="chips">${xs.map((x) =>
-      `<button type="button" class="chip-btn" data-idea="${esc(x)}" aria-pressed="${on.has(x.toLowerCase())}">${esc(x)}</button>`).join("")}</div></div>`).join("")}</div>`;
+      `<button type="button" class="chip-btn" data-idea="${esc(x)}" aria-pressed="${on.has(x.toLowerCase())}">${esc(x)}</button>`).join("")}</div></div>`).join("")}</details>`;
 };
 function bindIdeas(root) {
   root.querySelectorAll("[data-ideas]").forEach((box) => {
@@ -1149,14 +1153,7 @@ function viewHome() {
     <div class="dash-journey">${journey()}</div>
     <div class="dash"><div class="dash-main enter">${hero}${main}</div><aside class="dash-side enter" aria-label="Résumé">${side}</aside></div>`);
   $app.querySelector("[data-pilot-on]")?.addEventListener("click", () => { const sw = document.getElementById("pilot"); if (sw && !sw.checked) sw.click(); });
-  $app.querySelector("[data-launch]")?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget;
-    if (!(await confirmDialog({ title: `Lancer ${plural(ready, "candidature", "candidatures")} ?`, body: `L'extension va déposer ${ready > 1 ? "ces candidatures" : "cette candidature"} dans Chrome, ${lim} par jour au plus. Tu peux mettre le pilote en pause à tout moment : il s'arrête avant l'envoi.${S.me.extension?.connected ? "" : " L'extension n'est pas connectée en ce moment : les envois partiront dès que Chrome sera ouvert avec l'extension reliée."}`, confirm: "Lancer" }))) return;
-    busy(btn, async () => {
-      try { const r = await api("/api/launch", { method: "POST", body: {} }); S.me.paused = false; toast(`${plural(r.launched, "candidature lancée", "candidatures lancées")}.`); await load(); viewHome(); }
-      catch (x) { toast(x.message, "error"); }
-    });
-  });
+  $app.querySelector("[data-launch]")?.addEventListener("click", (e) => launchAll(e.currentTarget, ready, () => load().then(viewHome)));
   const jr = $app.querySelector(".journey"), cur = jr?.querySelector("[aria-current=step]")?.parentElement;
   if (jr && cur && jr.scrollWidth > jr.clientWidth) jr.scrollLeft = Math.max(0, cur.offsetLeft - 24);   // mobile : l'étape en cours visible
   $app.querySelector("[data-jump]")?.addEventListener("click", (e) => { e.preventDefault(); const t = document.getElementById(`todo-${e.currentTarget.dataset.jump}`); t?.scrollIntoView({ behavior: "smooth", block: "center" }); t?.querySelector("input, button")?.focus({ preventScroll: true }); });
@@ -1189,7 +1186,7 @@ function journey() {
 }
 
 // Dernière recherche et état de chaque source : configurée, en panne (avec la raison), ou pas encore branchée.
-function sourcesPanel() {
+function sourcesPanel(strip = false) {
   // Ce qui compte : d'où viennent les offres et combien. Les sources non branchées tiennent sur une ligne, les incidents sont dits clairement.
   const ls = S.dash.last_search, fmt = (n) => (n || 0).toLocaleString(LOC());
   const SHORT = { "Groupe BPCE (Natixis, Banque Populaire, Caisse d'Epargne)": "Groupe BPCE" };
@@ -1198,6 +1195,17 @@ function sourcesPanel() {
   const off = (ls?.sources || []).filter((x) => x.status === "absent").map((x) => x.name);
   const dot = { ok: "ok", partial: "warn", error: "bad" };
   const detail = (x) => x.status === "partial" ? x.detail.replace("site(s) sur", "sites sur").replace(/^1 sites sur (\d+) n'ont/, "1 site sur $1 n'a") : x.status === "error" ? x.detail : "";
+  if (strip) {          // page Offres : une ligne de résumé, le détail des sources à la demande
+    const bad = live.filter((x) => x.status !== "ok").length;
+    const rows = `<ul class="src-rows">${live.map((x) => `<li><span class="src-dot ${dot[x.status] || ""}" aria-hidden="true"></span>
+        <span class="src-name" title="${esc(x.name)}">${esc(SHORT[x.name] || x.name)}${detail(x) ? `<small>${esc(detail(x))}</small>` : ""}</span>
+        <span class="src-n">${x.status === "error" ? "en panne" : `${fmt(x.found)} ${x.found > 1 ? "offres" : "offre"}`}</span></li>`).join("")}</ul>`;
+    return `<details class="srcstrip"><summary><span class="srcstrip-ico" aria-hidden="true">${icon("search", "ico-s")}</span>
+        <span class="srcstrip-text">${S.dash.search_running ? `<b>${esc(state)}</b>` : ls ? `Dernière recherche ${esc(when(ls.at))} : <b>${fmt(ls.found)}</b> ${ls.found > 1 ? "offres trouvées" : "offre trouvée"}, dont <b>${fmt(ls.new)}</b> ${ls.new > 1 ? "nouvelles" : "nouvelle"}` : "Aucune recherche pour l'instant."}</span>
+        ${bad ? `<span class="status you">${bad > 1 ? `${bad} sources incomplètes` : "1 source incomplète"}</span>` : ""}
+        ${ls ? `<span class="srcstrip-more">${plural(live.length, "source", "sources")}${icon("arrow-left", "ico-s chev")}</span>` : ""}</summary>
+      ${ls ? `<div class="srcstrip-body">${rows}${off.length ? `<p class="caption src-off">Non branchées : ${esc(off.join(", "))}.</p>` : ""}</div>` : ""}</details>`;
+  }
   return `<section class="panel" aria-labelledby="h-src"><div class="panel-head"><h2 id="h-src" style="font-size:16px">Sources d'offres</h2>${state ? `<span class="caption">${esc(state)}</span>` : ""}</div>
     ${ls ? `<p class="caption panel-pad" style="padding-bottom:0">Dernière recherche : <b>${fmt(ls.found)}</b> ${ls.found > 1 ? "offres trouvées" : "offre trouvée"}, dont <b>${fmt(ls.new)}</b> ${ls.new > 1 ? "nouvelles" : "nouvelle"}.</p>
       <ul class="src-rows panel-pad">${live.map((x) => `<li><span class="src-dot ${dot[x.status] || ""}" aria-hidden="true"></span>
@@ -1208,11 +1216,29 @@ function sourcesPanel() {
 }
 
 // ================================================================ candidatures
+// Pastille d'entreprise : initiales sur une teinte stable (repère visuel quand les logos manquent).
+function mono(name, cls = "") {
+  const clean = String(name || "?").replace(/\(.*?\)/g, "").trim();
+  const words = clean.split(/[\s\-'’]+/).filter((w) => /[A-Za-zÀ-ÿ0-9]/.test(w));
+  const ini = ((words[0] || "?")[0] + (words.length > 1 ? words[1][0] : (words[0] || "")[1] || "")).toUpperCase();
+  let h = 0; for (const c of clean.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `<span class="mono m${h % 5} ${cls}" aria-hidden="true">${esc(ini)}</span>`;
+}
+// L'action utile d'une candidature, directement sur sa ligne.
+function rowAction(a) {
+  const btn = (act, label, cls = "") => `<button type="button" class="btn sm ${cls}" data-act="${act}" data-id="${a.id}">${label}</button>`;
+  const link = (label, cls = "secondary") => `<a class="btn sm ${cls}" href="#/candidatures/${a.id}">${label}</a>`;
+  return { awaiting_validation: () => btn("validate", "Lancer"), needs_user: () => link("Traiter"), prefilled: () => btn("sent", "J'ai envoyé", "secondary"),
+    uncertain: () => link("Vérifier"), failed: () => btn("resume", "Réessayer", "secondary") }[a.status]?.() || "";
+}
 function appRow(a) {
   const o = a.offer;
   const date = a.submitted_at ? `confirmée le ${day(a.submitted_at)}` : `mise à jour ${when(a.updated_at)}`;
-  return `<a class="item" href="#/candidatures/${a.id}"><span class="item-main"><b>${esc(o.company)}</b><span>${esc(o.title)}${o.location ? `, ${esc(o.location)}` : ""}, ${date}</span></span>
-    ${fitTag(o.score)}<span class="item-end">${statusTag(a)}</span></a>`;
+  return `<article class="arow g-${GROUP[a.status]}">${mono(o.company)}
+    <div class="arow-main"><a class="arow-link" href="#/candidatures/${a.id}"><b>${esc(o.company)}</b></a>
+      <span class="arow-title">${esc(o.title)}</span>
+      <span class="arow-meta">${o.location ? `<span translate="no">${esc(o.location)}</span>` : ""}<span>${date}</span></span></div>
+    <div class="arow-fit">${fitTag(o.score)}</div><div class="arow-state">${statusTag(a)}</div><div class="arow-act">${rowAction(a)}</div></article>`;
 }
 function filteredApps() {
   const q = UI.appQuery.toLowerCase().trim();
@@ -1222,23 +1248,37 @@ function filteredApps() {
                fit: (a, b) => (b.offer.score ?? -1) - (a.offer.score ?? -1), company: (a, b) => a.offer.company.localeCompare(b.offer.company, "fr") };
   return rows.sort(by[UI.appSort]);
 }
+const GROUP_ORDER = ["you", "run", "sent", "off"];
+const GROUP_HEAD = { you: "À toi", run: "En cours", sent: "Confirmées", off: "Écartées" };
 function viewApps() {
   const n = (g) => g === "all" ? S.apps.length : S.apps.filter((a) => GROUP[a.status] === g).length;
+  const waiting = S.apps.filter((a) => a.status === "awaiting_validation").length;
+  const lim = S.me.daily_limit;
   $app.innerHTML = shell("candidatures", `<header class="page-head"><div><h1>Candidatures</h1><p>Chaque offre retenue pour toi, de la préparation à la preuve d'envoi.</p></div></header>
+    ${waiting ? `<section class="launchbar" aria-labelledby="lb-t"><span class="tile amber" aria-hidden="true">${icon("send")}</span>
+      <div><b id="lb-t">${waiting > 1 ? `${waiting} candidatures prêtes attendent ton signal` : "Une candidature prête attend ton signal"}</b>
+        <span class="caption">CV et lettre sont prêts. L'extension les dépose ensuite, ${lim} par jour au plus.</span></div>
+      <button class="btn" type="button" data-launch-all>${icon("send")}${waiting > 1 ? `Lancer les ${waiting}` : "Lancer"}</button></section>` : ""}
     ${S.apps.length ? `<div class="toolbar" role="search">
       <div class="with-icon">${icon("search")}<label class="sr-only" for="q">Rechercher une entreprise ou un poste</label><input id="q" type="search" placeholder="Entreprise, poste, ville" value="${esc(UI.appQuery)}"></div>
       <label class="sr-only" for="sort">Trier</label><select id="sort"><option value="recent">Plus récentes</option><option value="fit">Plus pertinentes</option><option value="company">Entreprise, de A à Z</option></select></div>
     <div class="chips" role="group" aria-label="Filtrer par état">${["all", "you", "run", "sent", "off"].map((g) => `<button type="button" class="chip-btn" data-g="${g}" aria-pressed="${UI.appGroup === g}">${GROUP_LABEL[g]} <em>${n(g)}</em></button>`).join("")}</div>
-    <p class="result-count" id="count" aria-live="polite"></p><ul class="list" id="results"></ul>`
+    <p class="result-count" id="count" aria-live="polite"></p><div id="results" class="agroups"></div>`
     : `<div class="panel empty">${icon("list")}<h2>Aucune candidature pour l'instant</h2><p>Dès qu'une offre correspond à ton exigence, elle apparaît ici avec son CV, sa lettre et son historique.</p><div class="row"><a class="btn secondary" href="#/offres">Voir les offres analysées</a></div></div>`}`);
   bindShell();
+  $app.querySelector("[data-launch-all]")?.addEventListener("click", (e) => launchAll(e.currentTarget, waiting, () => { load().then(viewApps); }));
   if (!S.apps.length) return;
   document.getElementById("sort").value = UI.appSort;
   const draw = () => {
-    const rows = filteredApps();
+    const rows = filteredApps(), box = document.getElementById("results");
     document.getElementById("count").textContent = plural(rows.length, "candidature", "candidatures");
-    document.getElementById("results").innerHTML = rows.length ? rows.map((a) => `<li>${appRow(a)}</li>`).join("")
-      : `<li class="empty"><p>Aucune candidature ne correspond à cette recherche.</p></li>`;
+    if (!rows.length) { box.innerHTML = `<div class="panel empty-row"><p>Aucune candidature ne correspond à cette recherche.</p></div>`; return; }
+    // « Toutes » : regroupées par ce qu'elles attendent, ce qui demande une action en premier.
+    const groups = UI.appGroup === "all" ? GROUP_ORDER.map((g) => [g, rows.filter((a) => GROUP[a.status] === g)]).filter(([, xs]) => xs.length) : [[UI.appGroup, rows]];
+    box.innerHTML = groups.map(([g, xs]) => `<section class="agroup" aria-labelledby="ag-${g}">
+      ${UI.appGroup === "all" ? `<h2 class="agroup-h" id="ag-${g}"><span class="gdot g-${g}" aria-hidden="true"></span>${GROUP_HEAD[g]} <em>${xs.length}</em></h2>` : ""}
+      <ul class="list">${xs.map((a) => `<li>${appRow(a)}</li>`).join("")}</ul></section>`).join("");
+    bindActions(box);
   };
   draw();
   document.getElementById("q").addEventListener("input", (e) => { UI.appQuery = e.target.value; draw(); });
@@ -1248,6 +1288,15 @@ function viewApps() {
     $app.querySelectorAll("[data-g]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     draw();
   }));
+}
+// Lancer toutes les candidatures prêtes (même confirmation que sur l'accueil).
+async function launchAll(btn, ready, after) {
+  const lim = S.me.daily_limit;
+  if (!(await confirmDialog({ title: `Lancer ${plural(ready, "candidature", "candidatures")} ?`, body: `L'extension va déposer ${ready > 1 ? "ces candidatures" : "cette candidature"} dans Chrome, ${lim} par jour au plus. Tu peux mettre le pilote en pause à tout moment : il s'arrête avant l'envoi.${S.me.extension?.connected ? "" : " L'extension n'est pas connectée en ce moment : les envois partiront dès que Chrome sera ouvert avec l'extension reliée."}`, confirm: "Lancer" }))) return;
+  busy(btn, async () => {
+    try { const r = await api("/api/launch", { method: "POST", body: {} }); S.me.paused = false; toast(`${plural(r.launched, "candidature lancée", "candidatures lancées")}.`); after(); }
+    catch (x) { toast(x.message, "error"); }
+  });
 }
 
 async function viewApp(id) {
@@ -1262,8 +1311,8 @@ async function viewApp(id) {
   const stamp = a.status === "submitted" ? `<div class="stamp press" role="img" aria-label="Confirmée ${when(a.submitted_at)}">
       <strong>CONFIRMÉE</strong><span>${when(a.submitted_at)}</span><span>${a.proof.declared_by_user ? "confirmée par toi" : esc(host(a.proof.url || o.url))}</span></div>` : "";
   main.innerHTML = `<a class="btn text back" href="#/candidatures">${icon("arrow-left")}Candidatures</a>
-    <header class="detail-head"><div><h1>${esc(o.company)}</h1><p class="muted" style="margin-top:6px">${esc(o.title)}${o.location ? `, ${esc(o.location)}` : ""}</p>
-      <p class="row" style="margin-top:12px">${statusTag(a)}${fitTag(o.score)}</p></div>${stamp}</header>
+    <header class="detail-head"><div class="detail-id">${mono(o.company, "lg")}<div><h1>${esc(o.company)}</h1><p class="muted" style="margin-top:6px">${esc(o.title)}${o.location ? `, ${esc(o.location)}` : ""}</p>
+      <p class="row" style="margin-top:12px">${statusTag(a)}${fitTag(o.score)}</p></div></div>${stamp}</header>
     <div class="detail"><div class="detail-main">
       ${GROUP[a.status] === "you" ? todoItem(a) : ""}
       ${a.error && a.status === "failed" ? `<div class="notice">${icon("alert")}<div><b>La candidature n'a pas pu être déposée</b><p class="muted">${esc(a.error)}</p></div></div>` : ""}
@@ -1288,7 +1337,7 @@ async function viewApp(id) {
         ${a.tailored_cv_id ? `<a class="doc" href="/api/documents/${a.tailored_cv_id}" target="_blank" rel="noopener">${icon("file")}CV adapté à l'offre</a>` : `<p class="caption">Ton CV de référence est utilisé tel quel.</p>`}
         ${a.letter_id ? `<a class="doc" href="/api/documents/${a.letter_id}" target="_blank" rel="noopener">${icon("file")}Lettre de motivation</a>` : ""}</div>
         ${(a.cv_warnings || []).length ? `<p class="caption">Retiré du CV adapté car absent de ton CV : ${a.cv_warnings.map((w) => esc(w.replace(/^.*?: /, ""))).join(", ")}.</p>` : ""}</section>
-      ${GROUP[a.status] !== "sent" && GROUP[a.status] !== "off" ? `<button class="btn secondary" data-act="skip" data-id="${a.id}">Écarter l'offre</button>` : ""}
+      ${!["sent", "off", "you"].includes(GROUP[a.status]) ? `<button class="btn secondary" data-act="skip" data-id="${a.id}">Écarter l'offre</button>` : ""}
     </aside></div>`;
   bindActions();
 }
@@ -1326,15 +1375,16 @@ async function viewOffers() {
   $app.querySelector("main").innerHTML = `<header class="page-head"><div><h1>Offres</h1><p>Chaque offre trouvée est analysée face à ton profil : celles qui atteignent ton exigence sont retenues et deviennent des dossiers de candidature.</p></div>
       ${S.dash.search_running && S.dash.brain_issue ? `<span class="status you" title="${esc(S.dash.brain_issue)}">Recherche en attente du service</span>`
         : `<button class="btn" data-discover ${S.dash.search_running ? "disabled" : ""}>${icon("search")}${S.dash.search_running ? "Recherche en cours…" : "Chercher de nouvelles offres"}</button>`}</header>
-    <div class="dash"><div class="dash-main">
+    ${sourcesPanel(true)}
+    <div class="offers-main">
     ${counts.all || UI.offerQuery ? `<div class="toolbar" role="search"><div class="with-icon">${icon("search")}<label class="sr-only" for="oq">Rechercher une offre</label><input id="oq" type="search" placeholder="Entreprise, poste, ville" value="${esc(UI.offerQuery)}"></div>
         <label class="sr-only" for="osort">Trier</label><select id="osort"><option value="score" ${UI.offerSort === "score" ? "selected" : ""}>Plus pertinentes</option><option value="recent" ${UI.offerSort === "recent" ? "selected" : ""}>Plus récentes</option></select></div>
       <div class="chips" role="group" aria-label="Filtrer">${Object.keys(LABEL).map((g) => `<button type="button" class="chip-btn" data-og="${g}" aria-pressed="${UI.offerGroup === g}">${LABEL[g]} <em>${count(g)}</em></button>`).join("")}</div>
-      <p class="result-count" id="ocount" aria-live="polite"></p>
+      <div class="list-head"><p class="result-count" id="ocount" aria-live="polite"></p></div>
       <div class="olist"><div class="olist-main"><div class="more-row" id="oprev"></div><ul class="list" id="oresults"></ul><div class="more-row" id="omore"></div></div>
         <nav class="lift" id="lift" aria-label="Aller dans la liste"></nav></div>`
     : `<div class="panel empty">${icon("search")}<h2>${S.dash.search_running ? "Recherche en cours" : "Pas encore d'offre"}</h2><p>${S.dash.search_running ? "Les premières offres arrivent dans quelques minutes." : "Lance une recherche : CandiPilot interroge les sources listées à droite, puis analyse chaque offre."}</p></div>`}
-    </div><aside class="dash-side">${sourcesPanel()}</aside></div>
+    </div>
     <section class="section"><details class="panel"><summary class="panel-pad spread" style="cursor:pointer;list-style:none"><span><b>Ajouter une annonce trouvée ailleurs</b><br><span class="caption">Elle suit le même circuit : analyse, préparation, envoi.</span></span>${icon("upload")}</summary>
       <form id="add" class="stack" style="padding:0 24px 24px" novalidate>
         <div class="field"><label class="label" for="ad-url">Lien de l'annonce</label><input id="ad-url" type="url" name="url" placeholder="https://"></div>
@@ -1352,9 +1402,12 @@ async function viewOffers() {
     const sentOrGone = a && ["submitted", "applying", "skipped", "failed"].includes(a.status);
     const box = sentOrGone ? `<span class="pick" aria-hidden="true"></span>`
       : `<label class="pick"><input type="checkbox" data-pick="${o.id}" ${picked.has(o.id) ? "checked" : ""}><span class="sr-only">Choisir ${esc(o.company)}, ${esc(o.title)}</span></label>`;
-    return `<li class="pickable">${box}<details class="offer panel"><summary class="item"><span class="item-main"><b>${esc(o.company)}</b><span>${esc(o.title)}${o.location ? `, ${esc(o.location)}` : ""}</span>
-        <span class="offer-meta"><span>${esc(SOURCE[o.source] || "Site carrières de l'entreprise")}</span><span>trouvée ${when(o.created_at)}</span></span></span>
-        ${fitTag(o.score)}<span class="item-end">${state}</span></summary>
+    // L'état n'est montré que s'il apprend quelque chose : candidature en cours, ou onglet « Toutes ».
+    const shown = a || UI.offerGroup === "all" ? state : "";
+    return `<li class="pickable">${box}<details class="offer"><summary class="orow">${mono(o.company)}
+        <span class="orow-main"><b>${esc(o.company)}</b><span class="orow-title">${esc(o.title)}</span>
+          <span class="orow-meta">${o.location ? `<span translate="no">${esc(o.location)}</span>` : ""}<span class="orow-src">${esc(SOURCE[o.source] || "Site carrières de l'entreprise")}</span><span>trouvée ${when(o.created_at)}</span></span></span>
+        <span class="orow-fit">${fitTag(o.score)}</span><span class="orow-state">${shown}</span><span class="orow-chev" aria-hidden="true">${icon("arrow-left", "ico-s")}</span></summary>
       <div class="offer-body">
         ${(r.reasons || []).length ? `<ul class="reasons">${r.reasons.map((x) => `<li>${icon("check")}<span>${esc(x)}</span></li>`).join("")}</ul>` : ""}
         ${(r.gaps || []).length ? `<ul class="reasons gaps">${r.gaps.map((x) => `<li>${icon("alert")}<span>${esc(x)}</span></li>`).join("")}</ul>` : ""}
@@ -1393,6 +1446,7 @@ async function viewOffers() {
   const lift = () => {
     const box = document.getElementById("lift"); if (!box) return;
     const had = box.contains(document.activeElement) ? (document.activeElement.classList.contains("lift-track") ? ".lift-track" : document.activeElement.classList.contains("down") ? ".lift-end.down" : null) : null;
+    box.parentElement.classList.toggle("no-lift", total <= PAGE);
     if (total <= PAGE) { box.innerHTML = ""; return; }
     const pct = (o) => Math.min(100, (o / total) * 100);
     box.innerHTML = `<button type="button" class="lift-end" data-go="0" aria-label="Haut de la liste">${icon("arrow-left", "ico-s")}</button>
@@ -1474,6 +1528,16 @@ async function viewOffers() {
 
 // ================================================================ réglages
 const TABS = [["profil", "Profil et CV"], ["recherche", "Recherche"], ["autorisations", "Autorisations"], ["reponses", "Réponses mémorisées"], ["extension", "Extension"], ["suivi", "Suivi Google Sheet"], ["documents", "Documents"], ["donnees", "Compte et sécurité"]];
+const TAB_META = {
+  profil: ["user", "Tes coordonnées, ton CV de référence et ta lettre type : ce que CandiPilot utilise pour remplir les formulaires."],
+  recherche: ["search", "Les offres que CandiPilot doit chercher, et celles qu'il doit écarter."],
+  autorisations: ["sliders", "Ce que CandiPilot peut faire en ton nom, à quel rythme et sur quels sites."],
+  reponses: ["question", "Tes réponses aux questions des formulaires, réutilisées quand la même question revient."],
+  extension: ["plug", "L'extension Chrome qui dépose les candidatures depuis ton ordinateur."],
+  suivi: ["list", "Une ligne par candidature confirmée dans ta propre Google Sheet."],
+  documents: ["file", "Tous les CV, lettres et preuves d'envoi, à télécharger."],
+  donnees: ["shield", "Connexion, mot de passe, appareils connectés et tes données."],
+};
 const SITE_LEVELS = [["auto", "Envoi automatique"], ["prefill", "Rempli, envoyé par moi"], ["forbidden", "Ne jamais postuler"]];
 const qaRow = (q, a, i) => `<div class="qa"><label class="sr-only" for="q-${i}">Question</label><input id="q-${i}" type="text" value="${esc(q)}" placeholder="Question, ex. Prétentions salariales" data-suggest="questions">
   <label class="sr-only" for="r-${i}">Réponse</label><input id="r-${i}" type="text" value="${esc(a)}" placeholder="Ta réponse"><button type="button" class="icon-btn" data-rm aria-label="Retirer cette réponse">${icon("x")}</button></div>`;
@@ -1568,9 +1632,11 @@ async function viewSettings(tab = "profil") {
         <div><button class="btn danger" type="button" id="delete">Supprimer mon compte</button></div></div></section>`,
   };
   $app.innerHTML = shell("reglages", `<header class="page-head"><div><h1>Réglages</h1></div></header>
-    <div class="settings"><nav class="settings-nav" aria-label="Sections des réglages">${TABS.map(([t, l]) => `<a href="#/reglages/${t}" ${t === tab ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</nav>
-    <div class="stack-l" style="min-width:0">${bodies[tab]()}</div></div>`);
+    <div class="settings"><nav class="settings-nav" aria-label="Sections des réglages">${TABS.map(([t, l]) => `<a href="#/reglages/${t}" ${t === tab ? 'aria-current="page"' : ""}>${icon(TAB_META[t][0], "ico-s")}<span>${l}</span></a>`).join("")}</nav>
+    <div class="stack-l" style="min-width:0"><header class="set-head"><span class="tile" aria-hidden="true">${icon(TAB_META[tab][0])}</span><div><h2>${TABS.find(([t]) => t === tab)[1]}</h2><p>${TAB_META[tab][1]}</p></div></header>${bodies[tab]()}</div></div>`);
   bindShell(); bindPilot(); bindActions();
+  const nav = $app.querySelector(".settings-nav"), curTab = nav?.querySelector("[aria-current=page]");
+  if (nav && curTab && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = Math.max(0, curTab.offsetLeft - 12);   // mobile : l'onglet ouvert visible
 
   const f = document.getElementById("f");
   if (f) { bindTags(f); bindIdeas(f); }
