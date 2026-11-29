@@ -1,6 +1,8 @@
 """Compte, profil, documents, critères, réglages."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import re
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
@@ -85,7 +87,12 @@ def delete_account(response: Response, db: Session = Depends(get_db, scope="func
 @router.get("/me")
 def me(user: User = Depends(current_user)):
     p, pr = user.profile, user.preferences
+    seen = user.extension_seen_at
+    if seen is not None and seen.tzinfo is None:
+        seen = seen.replace(tzinfo=timezone.utc)
     return {"id": user.id, "email": user.email, "submit_mode": user.submit_mode.value, "daily_limit": user.daily_limit,
+            "extension": {"seen_at": seen.isoformat() if seen else None, "version": user.extension_version or "",
+                          "connected": bool(seen and (datetime.now(timezone.utc) - seen).total_seconds() < 330)},
             "paused": user.paused, "notify_email": user.notify_email, "telegram_chat_id": user.telegram_chat_id,
             "profile": {"first_name": p.first_name, "last_name": p.last_name, "contact_email": p.contact_email or user.email,
                         "phone": p.phone, "city": p.city,

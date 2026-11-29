@@ -17,7 +17,7 @@ Garde-fous appliqués ICI, quoi que réponde Claude :
 from __future__ import annotations
 
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -30,6 +30,9 @@ from .brain import get_brain
 FINAL_SUBMIT = re.compile(r"(envoyer|soumettre|valider)\s+(ma\s+|la\s+)?candidature|^\s*(submit|send)(\s+application)?\s*$|"
                           r"^\s*(envoyer|soumettre)\s*$", re.I)
 PASSWORD_TYPES = {"password"}
+MAX_VISION = 6                      # captures d'écran envoyées à Claude au plus par candidature
+MAX_ATTEMPT = timedelta(minutes=20)  # durée maximale d'une tentative avant abandon motivé
+VISION_STATES = {"login_required", "captcha", "expired", "confirmation"}   # états où une capture n'apporte rien
 
 
 def sent_today(db: Session, user_id: int) -> int:
@@ -79,10 +82,43 @@ def receive_read(db: Session, user: User, offer: Offer, ld_blocks: list[str]) ->
     return {"ok": True, "status": "read"}
 
 
+MAX_INTERRUPTIONS = 3
+STALE_APPLYING = timedelta(minutes=15)
+
+
+def interrupt(db: Session, user: User, app: Application, reason: str) -> None:
+    """Tentative interrompue (onglet fermé, extension arrêtée, page illisible) : nouvel essai, 3 au plus, puis échec motivé.
+    Jamais de nouvel essai si un envoi a pu partir : la candidature passe alors « à vérifier » pour éviter un doublon."""
+    if app.status != AppStatus.applying:
+        return
+    if db.scalar(select(Event.id).where(Event.application_id == app.id, Event.kind == "submit_click",
+                                       Event.created_at >= datetime.fromisoformat(app.proof.get("attempt_started") or now().isoformat())).limit(1)):
+        pipeline.transition(db, app, AppStatus.uncertain, "Interrompue après le clic d'envoi : à vérifier, pas de nouvel essai")
+        return
+    n = int(app.proof.get("interruptions", 0)) + 1
+    app.proof = {**app.proof, "interruptions": n}
+    if n >= MAX_INTERRUPTIONS:
+        app.error = f"L'extension n'a pas pu terminer cette candidature ({reason})."
+        pipeline.transition(db, app, AppStatus.failed, app.error)
+    else:
+        app.agent_steps = 0
+        pipeline.transition(db, app, AppStatus.queued, f"Interrompue ({reason}) : nouvel essai {n + 1} sur {MAX_INTERRUPTIONS}")
+
+
+def release_stale(db: Session, user: User) -> None:
+    """Candidatures « en cours » sans nouvelle de l'extension depuis 15 minutes (Chrome fermé en plein dépôt…)."""
+    limit = now() - STALE_APPLYING
+    for app in db.scalars(select(Application).where(Application.user_id == user.id, Application.status == AppStatus.applying)).all():
+        upd = app.updated_at if app.updated_at.tzinfo else app.updated_at.replace(tzinfo=limit.tzinfo)
+        if upd < limit:
+            interrupt(db, user, app, "plus de nouvelles de l'extension")
+
+
 def next_job(db: Session, user: User, reads: bool = False) -> dict | None:
     """Prochaine tâche pour les mains : d'abord une candidature (reprises comprises), sinon une fiche à lire."""
     if user.paused:
         return None
+    release_stale(db, user)
     if sent_today(db, user.id) >= (user.daily_limit or get_settings().default_daily_limit):
         return read_job(db, user) if reads else None
     app = db.scalar(select(Application).where(Application.user_id == user.id, Application.status == AppStatus.queued)
@@ -90,6 +126,7 @@ def next_job(db: Session, user: User, reads: bool = False) -> dict | None:
     if not app:
         return read_job(db, user) if reads else None
     pipeline.transition(db, app, AppStatus.applying, "Prise en charge par l'extension")
+    app.proof = {**app.proof, "attempt_started": now().isoformat()}
     url = form_url(app.proof.get("resume_url") or app.offer.url)
     return {"kind": "apply", "application_id": app.id, "url": url, "company": app.offer.company, "title": app.offer.title,
             "files": {k: v for k, v in (("cv", app.tailored_cv_id or (user.profile.cv_document_id if user.profile else None)),
@@ -145,22 +182,48 @@ def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
         pipeline.transition(db, app, AppStatus.failed, app.error)
         return _stop(app, "failed", app.error, keep_tab=True)
 
+    started = app.proof.get("attempt_started")
+    if started and now() > datetime.fromisoformat(started) + MAX_ATTEMPT:
+        app.error = "La candidature a pris plus de 20 minutes sans aboutir : arrêtée pour ne pas tourner en rond."
+        pipeline.transition(db, app, AppStatus.failed, app.error)
+        return _stop(app, "failed", app.error, keep_tab=True)
+
     sig = snapshot.get("signals") or {}
     if sig.get("captcha"):
         return _need_user(db, user, app, "captcha", "Vérification anti-robot", url)
 
+    screenshot = snapshot.pop("screenshot", "") or ""
+    shot_w = int(snapshot.pop("screenshot_w", 0) or 0)
+    can_see = "screenshot" in (snapshot.get("capabilities") or [])
+    vision_used = int(app.proof.get("vision_calls", 0))
+    if screenshot:
+        app.proof = {**app.proof, "vision_calls": vision_used + 1}
     elements = {e["id"]: e for e in snapshot.get("elements") or [] if e.get("id")}
-    decision = get_brain().next_actions(_context(user, app, level), _trim(snapshot))
+    decision = get_brain().next_actions(_context(user, app, level), _trim(snapshot), screenshot)
     state, nxt = decision.get("page_state", "other"), decision.get("next", "continue")
+    stuck_again = bool(app.agent_memory) and app.agent_memory[-1].get("url") == url[:200] \
+        and app.agent_memory[-1].get("idle") and not decision.get("actions") and nxt == "continue"
     app.agent_memory = (app.agent_memory + [{"step": app.agent_steps, "url": url[:200], "state": state, "next": nxt,
+                                             "idle": not decision.get("actions"), "vision": bool(screenshot),
                                              "thought": (decision.get("thought") or "")[:200]}])[-12:]
-    pipeline.journal(db, user.id, "agent_step", decision.get("thought", ""), app.id, state=state, next=nxt, url=url[:300])
+    pipeline.journal(db, user.id, "agent_step", decision.get("thought", ""), app.id, state=state, next=nxt, url=url[:300],
+                     vision=bool(screenshot))
+
+    # Perdu sur la page (élément introuvable, rien à faire) : avant de solliciter le candidat, Claude regarde la page.
+    if (not screenshot and can_see and vision_used < MAX_VISION and state not in VISION_STATES
+            and ((nxt in ("need_user", "give_up") and not decision.get("actions")) or stuck_again)):
+        return {"actions": [], "stop": False, "status": "applying", "need_screenshot": True,
+                "message": "Je regarde la page pour trouver comment continuer."}
 
     if state == "captcha":
         return _need_user(db, user, app, "captcha", "Vérification anti-robot", url)
 
     actions, final_click = [], None
     for a in decision.get("actions") or []:
+        if a.get("type") == "click_at":
+            if screenshot and shot_w and isinstance(a.get("x"), int) and isinstance(a.get("y"), int):
+                actions.append({"type": "click_at", "x": a["x"], "y": a["y"], "w": shot_w})
+            continue
         el = elements.get(a.get("target", ""))
         if not el:
             continue
@@ -260,6 +323,7 @@ def resume_here(db: Session, user: User, app: Application) -> dict | None:
     if app.status != AppStatus.needs_user or app.needs_user_reason not in ("login", "captcha"):
         return None
     app.needs_user_reason, app.needs_user_detail = "", ""
+    app.proof = {**app.proof, "attempt_started": now().isoformat()}
     pipeline.transition(db, app, AppStatus.applying, "Reprise automatique après intervention")
     return {"application_id": app.id, "url": form_url(app.proof.get("resume_url") or app.offer.url), "company": app.offer.company,
             "title": app.offer.title, "files": {k: v for k, v in (("cv", app.tailored_cv_id or (user.profile.cv_document_id if user.profile else None)),

@@ -91,8 +91,23 @@ def catalog() -> list[dict]:
         return []
 
 
+def _explain(e: Exception) -> str:
+    """Erreur de source en clair (sans détail technique ni secret)."""
+    if isinstance(e, httpx.HTTPStatusError):
+        code = e.response.status_code
+        return {401: "Accès refusé (clé invalide ?)", 403: "Le site refuse l'accès au serveur.", 404: "Page de recherche introuvable.",
+                429: "Trop de requêtes : le site limite l'accès, nouvel essai à la prochaine recherche."}.get(
+            code, f"Le site a répondu par une erreur ({code}).")
+    if isinstance(e, httpx.TimeoutException):
+        return "Le site n'a pas répondu à temps."
+    if isinstance(e, httpx.HTTPError):
+        return "Le site est injoignable."
+    return "Réponse illisible."
+
+
 def search_all(prefs: dict, settings, sources: list[dict] | None = None,
-               terms: list[str] | None = None, known_urls: set[str] | None = None) -> tuple[list[JobPosting], list[str]]:
+               terms: list[str] | None = None, known_urls: set[str] | None = None,
+               stats: list[dict] | None = None) -> tuple[list[JobPosting], list[str]]:
     """Toutes les sources actives. Renvoie (offres dédoublonnées, erreurs lisibles). Une source en panne n'arrête pas les autres.
 
     Les sites carrières publient toutes leurs offres : on ne garde, source par source, que celles dont le titre
@@ -101,11 +116,16 @@ def search_all(prefs: dict, settings, sources: list[dict] | None = None,
 
     out: list[JobPosting] = []
     errors: list[str] = []
+    stats = stats if stats is not None else []    # état par source, affiché à l'utilisateur
     runs = []
     if settings.france_travail_client_id and settings.france_travail_client_secret:
         runs.append(("France Travail", lambda c: france_travail.search(c, prefs, settings)))
+    elif sources is None:
+        stats.append({"name": "France Travail", "status": "absent", "found": 0, "detail": "Non branché : clés d'accès absentes."})
     if settings.adzuna_app_id and settings.adzuna_app_key:
         runs.append(("Adzuna", lambda c: adzuna.search(c, prefs, settings)))
+    elif sources is None:
+        stats.append({"name": "Adzuna", "status": "absent", "found": 0, "detail": "Non branché : clés d'accès absentes."})
     srcs = sources if sources is not None else (catalog() if settings.catalog_sources else [])
     keep = title_matcher(terms if terms is not None else (prefs.get("jobs") or []))
     # Ordre = priorité : chaque recherche n'ajoute qu'un nombre limité d'offres nouvelles. Sites carrières et
@@ -113,21 +133,36 @@ def search_all(prefs: dict, settings, sources: list[dict] | None = None,
     if getattr(settings, "careers_sites", False) and sources is None:
         queries = [j for j in (prefs.get("jobs") or []) if j.strip()]
         for key in careers.SITES:
-            runs.append((f"site:{key}", lambda c, key=key: careers.fetch(c, key, queries, keep)))
+            runs.append((careers.SITES[key]["company"], lambda c, key=key: careers.fetch(c, key, queries, keep)))
     if getattr(settings, "wttj", False) and sources is None:
         runs.append(("Welcome to the Jungle", lambda c: wttj.search(c, prefs, keep, known_urls)))
     for s in srcs:
         runs.append((f"{s['platform']}:{s['token']}", lambda c, s=s: ats.fetch(c, s["platform"], s["token"], s.get("company", ""), keep)))
+    cat = {"name": f"Sites carrières d'entreprises ({len(srcs)})", "status": "ok", "found": 0, "failed": 0, "detail": ""}
     with http() as client:
         for name, fn in runs:
+            in_catalog = ":" in name
             try:
                 got = fn(client)
                 out.extend(got)
                 if got:
                     log.info("source %s : %d offre(s) pertinente(s)", name, len(got))
+                if in_catalog:
+                    cat["found"] += len(got)
+                else:
+                    stats.append({"name": name, "status": "ok", "found": len(got), "detail": ""})
             except Exception as e:  # noqa: BLE001 — une source en panne est journalisée, pas bloquante
                 log.warning("source %s : %s", name, e)
                 errors.append(f"{name} : {type(e).__name__}")
+                if in_catalog:
+                    cat["failed"] += 1
+                else:
+                    stats.append({"name": name, "status": "error", "found": 0, "detail": _explain(e)})
+    if srcs:
+        if cat["failed"]:
+            cat["detail"] = f"{cat['failed']} site(s) sur {len(srcs)} n'ont pas répondu."
+            cat["status"] = "partial" if cat["failed"] < len(srcs) else "error"
+        stats.append(cat)
     seen, uniq = set(), []
     for p in out:
         fp = fingerprint(p)

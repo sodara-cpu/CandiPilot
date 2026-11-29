@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import AppStatus, Application, Event, Offer, User
+from ..models import AppStatus, Application, Event, Offer, Task, User
 from ..security import current_user
 from ..services import agent, discovery, pipeline, queue
 from ..services.pipeline import TransitionError
@@ -138,4 +138,18 @@ def dashboard(db: Session = Depends(get_db, scope="function"), user: User = Depe
             "sent_last_24h": agent.sent_today(db, user.id), "daily_limit": user.daily_limit, "paused": user.paused,
             "to_do": [_app(a) for a in agent.open_for_user(db, user)],
             "brain_issue": pipeline.brain_issue(db, user.id),
-            "unscored": db.scalar(select(func.count(Offer.id)).where(Offer.user_id == user.id, Offer.score.is_(None))) or 0}
+            "unscored": db.scalar(select(func.count(Offer.id)).where(Offer.user_id == user.id, Offer.score.is_(None))) or 0,
+            "relevant": db.scalar(select(func.count(Offer.id)).where(
+                Offer.user_id == user.id, Offer.score >= (user.preferences.min_score if user.preferences else 70))) or 0,
+            "last_search": _last_search(db, user),
+            "search_running": bool(db.scalar(select(Task.id).where(Task.user_id == user.id, Task.kind == "discover",
+                                                                   Task.status.in_(("queued", "running"))).limit(1)))}
+
+
+def _last_search(db: Session, user: User) -> dict | None:
+    """Dernière recherche : quand, combien, et l'état de chaque source (configurée, en panne, absente)."""
+    e = db.scalar(select(Event).where(Event.user_id == user.id, Event.kind == "discover").order_by(Event.id.desc()).limit(1))
+    if not e:
+        return None
+    d = e.data or {}
+    return {"at": e.created_at.isoformat(), "found": d.get("found", 0), "new": d.get("new", 0), "sources": d.get("sources") or []}

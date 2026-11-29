@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import AppStatus, Application, Document, Event, Offer, User
+from ..models import AppStatus, Application, Document, Event, Offer, User, now
 from ..security import extension_user, hooks_auth
 from ..services import agent, queue
 
@@ -25,8 +25,10 @@ def _own(db: Session, user: User, app_id: int) -> Application:
 
 
 @router.get("/next")
-def next_job(reads: int = 0, db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
-    """`reads=1` : l'extension sait lire des fiches (2.1+). Les versions plus anciennes ne reçoivent que des candidatures."""
+def next_job(reads: int = 0, v: str = "", db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
+    """`reads=1` : l'extension sait lire des fiches (2.1+). Les versions plus anciennes ne reçoivent que des candidatures.
+    Chaque appel vaut signe de vie : l'interface affiche si l'extension est connectée."""
+    user.extension_seen_at, user.extension_version = now(), (v or user.extension_version or "")[:20]
     return {"job": agent.next_job(db, user, reads=bool(reads))}
 
 
@@ -73,6 +75,19 @@ def resume(body: ResumeIn, db: Session = Depends(get_db, scope="function"), user
         return {"status": a.status.value, "job": job}
     agent.resume(db, user, a)
     return {"status": a.status.value, "job": None}
+
+
+class AbortIn(BaseModel):
+    application_id: int
+    error: str = ""
+
+
+@router.post("/abort")
+def abort(body: AbortIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
+    """L'extension n'a pas pu poursuivre (onglet fermé, page inaccessible…)."""
+    a = _own(db, user, body.application_id)
+    agent.interrupt(db, user, a, body.error[:120] or "erreur de l'extension")
+    return {"status": a.status.value}
 
 
 class ProofIn(BaseModel):

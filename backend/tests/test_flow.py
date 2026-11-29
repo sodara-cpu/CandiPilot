@@ -381,3 +381,53 @@ def test_lecture_des_fiches_par_l_extension(client, monkeypatch):
     assert [a["offer"]["id"] for a in client.get("/api/applications").json()] == [o["id"]]
     # Fiche retirée : écartée sans analyse.
     assert client.post("/api/agent/read", headers=ext, json={"offer_id": o["id"], "ld": []}).json()["status"] == "already"
+
+
+def test_agent_regarde_la_page_avant_de_solliciter(client, sent, monkeypatch, fake_sources):
+    """Élément introuvable dans la liste : l'agent demande une capture, puis clique aux coordonnées vues."""
+    ext, job = _one_job(client, monkeypatch, fake_sources, "vision@test.fr")
+    blind = {"url": "https://boards.greenhouse.io/acme/jobs/1", "text": "Analyste financier", "elements": [], "signals": {}}
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"],
+                                                          "snapshot": {**blind, "capabilities": ["screenshot"]}}).json()
+    assert r["need_screenshot"] and not r["stop"]
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": {
+        **blind, "capabilities": ["screenshot"], "screenshot": "data:image/jpeg;base64,AAAA", "screenshot_w": 1280}}).json()
+    assert r["actions"] == [{"type": "click_at", "x": 640, "y": 120, "w": 1280}] and not r["stop"]
+    # Une extension sans capture : pas de demande d'image, l'agent abandonne avec un motif.
+    ext2, job2 = _one_job(client, monkeypatch, fake_sources, "sansvision@test.fr")
+    r = client.post("/api/agent/step", headers=ext2, json={"application_id": job2["application_id"], "snapshot": blind}).json()
+    assert r["stop"] and r["status"] == "failed"
+
+
+def test_etat_reel_extension_et_sources(client, monkeypatch, fake_sources):
+    ext = _signup(client, "etat@test.fr")
+    me = client.get("/api/me").json()
+    assert me["extension"]["connected"] is False and me["extension"]["seen_at"] is None
+    client.get("/api/agent/next?reads=1&v=2.2.0", headers=ext)
+    me = client.get("/api/me").json()
+    assert me["extension"]["connected"] is True and me["extension"]["version"] == "2.2.0"
+
+    broken = fake_sources + [{"platform": "lever", "token": "panne", "company": "Panne"}]
+    _discover(client, monkeypatch, broken)
+    d = client.get("/api/dashboard").json()
+    srcs = {x["name"]: x for x in d["last_search"]["sources"]}
+    cat = next(x for n, x in srcs.items() if n.startswith("Sites carrières d'entreprises"))
+    assert cat["status"] == "partial" and "n'ont pas répondu" in cat["detail"]      # la panne est dite, pas tue
+    assert srcs["France Travail"]["status"] == "absent" and srcs["Adzuna"]["status"] == "absent"
+    assert d["relevant"] == 1 and d["offers"] >= 1                                   # les autres résultats restent
+
+
+def test_interruption_reessaie_puis_echoue_sans_doublon(client, sent, monkeypatch, fake_sources):
+    ext, job = _one_job(client, monkeypatch, fake_sources, "coupure@test.fr")
+    aid = job["application_id"]
+    for i in range(2):     # deux coupures : la candidature repart en file
+        assert client.post("/api/agent/abort", headers=ext, json={"application_id": aid, "error": "onglet fermé"}).json()["status"] == "queued"
+        assert client.get("/api/agent/next", headers=ext).json()["job"]["application_id"] == aid
+    assert client.post("/api/agent/abort", headers=ext, json={"application_id": aid, "error": "onglet fermé"}).json()["status"] == "failed"
+
+    # Coupure APRÈS le clic d'envoi : « à vérifier », jamais renvoyée (pas de doublon).
+    ext2, job2 = _one_job(client, monkeypatch, fake_sources, "coupure2@test.fr")
+    r = client.post("/api/agent/step", headers=ext2, json={"application_id": job2["application_id"], "snapshot": FORM}).json()
+    assert r["actions"][-1]["type"] == "click"           # envoi final cliqué
+    assert client.post("/api/agent/abort", headers=ext2, json={"application_id": job2["application_id"]}).json()["status"] == "uncertain"
+    assert client.get("/api/agent/next", headers=ext2).json()["job"] is None

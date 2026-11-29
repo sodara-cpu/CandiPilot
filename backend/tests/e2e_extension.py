@@ -28,7 +28,7 @@ SITE, API = 8100, 8765
 received: dict = {}
 
 JOB = """<html><body><h1>Analyste financier</h1><p>Acme recrute un analyste financier (modélisation, Excel).</p>
-<a href="/apply" role="button">Postuler</a></body></html>"""
+<a href="/apply" class="btn-apply">Postuler</a></body></html>"""
 FORM = """<html><body><h1>Candidature : Analyste financier</h1>
 <form id="f" method="post" action="/submit" enctype="multipart/form-data">
 <label for="fn">Prénom</label><input id="fn" name="first_name" required>
@@ -40,6 +40,9 @@ JOB2 = """<html><body><h1>Contrôleur de gestion</h1><a href="/login" role="butt
 LOGIN = """<html><body><h1>Connexion à votre espace candidat</h1>
 <form method="post" action="/login"><label for="u">E-mail</label><input id="u" name="email" type="email">
 <label for="p">Mot de passe</label><input id="p" name="password" type="password"><button type="submit">Se connecter</button></form></body></html>"""
+JOB3 = """<html><body style="margin:0"><div onclick="location='/apply'" style="position:fixed;top:0;left:0;width:100%;height:320px;
+background:#172A46;color:#fff;font:32px sans-serif;display:flex;align-items:center;justify-content:center;cursor:pointer">Je postule</div>
+<p style="margin-top:360px">Bouton sans lien ni rôle : seule une capture d'écran permet de le trouver.</p></body></html>"""
 THANKS = "<html><body><h1>Thank you for applying to Acme!</h1><p>Your application has been received.</p></body></html>"
 
 
@@ -54,7 +57,7 @@ class Site(BaseHTTPRequestHandler):
         self.wfile.write(html.encode())
 
     def do_GET(self):
-        self._send({"/job": JOB, "/apply": FORM, "/merci": THANKS, "/job2": JOB2, "/login": LOGIN}.get(self.path, "introuvable"))
+        self._send({"/job": JOB, "/apply": FORM, "/merci": THANKS, "/job2": JOB2, "/login": LOGIN, "/job3": JOB3}.get(self.path, "introuvable"))
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -160,6 +163,10 @@ def main() -> int:
                     if state:
                         break
                 time.sleep(0.5)
+            if not state:
+                dbg = c.get(f"/api/applications/{aid}").json()
+                print("  DEBUG", dbg["status"], dbg.get("needs_user_reason"), [(e["message"][:90], e["data"].get("url", "")[-30:]) for e in dbg["events"]][-8:])
+                print("  TABS", sw.evaluate("async () => (await chrome.tabs.query({})).map(t => t.url)"))
             assert state, "la page de connexion n a pas été atteinte"
             assert state["u"] == "e2e@test.fr" and state["p"] == "", state
             print("✓ connexion demandée : e-mail saisi par CandiPilot, mot de passe vide")
@@ -174,6 +181,35 @@ def main() -> int:
         assert a["status"] == "submitted", a["status"]
         assert b"secret-utilisateur" in received.get("login", b"") and b"secret" not in json.dumps(a).encode()
         print("✓ reprise automatique après connexion, candidature envoyée ; le mot de passe n'est jamais passé par CandiPilot")
+
+        # Scénario 3 : le bouton de candidature n'est ni un lien ni un bouton (invisible dans la liste d'éléments).
+        # L'agent demande une capture de l'onglet, Claude repère le bouton et clique aux coordonnées.
+        received.clear()
+        c.post("/api/offers", json={"url": f"http://127.0.0.1:{SITE}/job3", "title": "Analyste financier junior", "company": "Corvel",
+                                    "location": "Paris", "description": "Analyste financier"})
+        for _ in range(60):
+            a3 = [x for x in c.get("/api/applications").json() if x["offer"]["company"] == "Corvel"]
+            if a3 and a3[0]["status"] == "queued":
+                break
+            time.sleep(0.5)
+        aid = a3[0]["id"]
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                f"{tmp}/chrome", executable_path=os.environ.get("CHROME", "/usr/bin/google-chrome"), headless=True,
+                args=[f"--disable-extensions-except={ROOT / 'extension'}", f"--load-extension={ROOT / 'extension'}", "--no-sandbox"])
+            sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
+            sw.evaluate("() => { tick(); return 0; }")
+            for _ in range(120):
+                a = c.get(f"/api/applications/{aid}").json()
+                if a["status"] in ("submitted", "failed", "uncertain", "needs_user"):
+                    break
+                time.sleep(0.5)
+            ctx.close()
+        steps = [e["data"] for e in a["events"] if e["kind"] == "agent_step"]
+        print("  étapes :", [(d.get("state"), d.get("next"), d.get("vision")) for d in steps])
+        assert any(d.get("vision") for d in steps), "aucune capture demandée"
+        assert a["status"] == "submitted", f"statut final {a['status']} : {a.get('error')}"
+        print("✓ bouton introuvable dans la page : capture analysée, clic aux coordonnées, candidature envoyée")
         return 0
     finally:
         for pr in procs:

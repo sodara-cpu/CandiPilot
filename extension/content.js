@@ -1,7 +1,8 @@
 // CandiPilot : script injecté dans la page. AUCUNE logique de décision : il décrit la page et exécute les actions.
 (() => {
   if (window.__candipilot) return;
-  const SEL = 'input:not([type=hidden]), textarea, select, button, [role=button], a[href], input[type=submit]';
+  const SEL = 'input:not([type=hidden]), textarea, select, button, [role=button], a[href], input[type=submit], ' +
+              '[role=combobox], [role=option], [role=checkbox], [role=radio], [role=switch], [role=tab], [role=menuitem], [contenteditable=true]';
   // Liens retenus : ceux qui font avancer une candidature (souvent des <a> stylés en boutons).
   const USEFUL_LINK = /postul|candidat|apply|application|commencer|continuer|continue|suivant|next|connexion|se connecter|sign ?in|log ?in|cr[ée]er (un|mon) compte|register|accept|j'accepte/i;
 
@@ -37,7 +38,10 @@
       const tag = e.tagName.toLowerCase(), type = (e.getAttribute('type') || '').toLowerCase();
       const item = { id: e.dataset.cpId, tag, type, label: clean(labelOf(e)), name: e.name || '', placeholder: e.placeholder || '',
                      required: !!(e.required || e.getAttribute('aria-required') === 'true') };
-      if (tag === 'button' || tag === 'a' || type === 'submit' || e.getAttribute('role') === 'button') item.text = clean(e.innerText || e.value);
+      const role = e.getAttribute('role') || '';
+      if (role) item.role = role;
+      if (tag === 'button' || tag === 'a' || type === 'submit' || role) item.text = clean(e.innerText || e.value);
+      if (role === 'checkbox' || role === 'radio' || role === 'switch') item.value = e.getAttribute('aria-checked') === 'true' ? 'checked' : '';
       if (tag === 'select') { item.options = [...e.options].map((o) => clean(o.text)); item.value = e.value ? clean(e.selectedOptions[0]?.text) : ''; }
       else if (type === 'checkbox' || type === 'radio') item.value = e.checked ? 'checked' : '';
       else if (type === 'password') item.value = e.value ? '***' : '';
@@ -67,17 +71,32 @@
   async function run(actions, files) {
     const done = [];
     for (const a of actions) {
+      if (a.type === 'click_at') {             // clic aux coordonnées d'une capture (élément absent de la liste)
+        const k = innerWidth / (a.w || innerWidth);
+        const hit = document.elementFromPoint(a.x * k, a.y * k);
+        const t = hit && (hit.closest('a, button, [role=button], label, input, select, [role=option], [role=checkbox]') || hit);
+        if (!t) { done.push({ ...a, ok: false, error: 'rien à cet endroit' }); continue; }
+        t.click(); done.push({ ...a, ok: true, clicked: clean(t.innerText || t.value || t.tagName).slice(0, 80) }); continue;
+      }
       const e = byId(a.target);
       if (!e) { done.push({ ...a, ok: false, error: 'introuvable' }); continue; }
       try {
         if (e.type === 'password') throw new Error('mot de passe : refusé');
         e.scrollIntoView({ block: 'center' });
-        if (a.type === 'fill') setValue(e, a.value || '');
-        else if (a.type === 'select') {
+        if (a.type === 'fill' && e.isContentEditable) { e.focus(); e.textContent = a.value || ''; e.dispatchEvent(new Event('input', { bubbles: true })); }
+        else if (a.type === 'fill') setValue(e, a.value || '');
+        else if (a.type === 'select' && e.tagName !== 'SELECT') {   // liste déroulante « maison » : ouvrir puis choisir
+          e.click(); await new Promise((r) => setTimeout(r, 400));
+          const want = (a.value || '').toLowerCase();
+          const opts = deepAll(document, '[role=option], li[data-value], [class*=option]').filter(visible);
+          const o = opts.find((x) => clean(x.innerText).toLowerCase() === want) || opts.find((x) => clean(x.innerText).toLowerCase().includes(want));
+          if (!o) throw new Error('option absente');
+          o.click();
+        } else if (a.type === 'select') {
           const o = [...e.options].find((o) => clean(o.text) === a.value) || [...e.options].find((o) => clean(o.text).toLowerCase().includes((a.value || '').toLowerCase()));
           if (!o) throw new Error('option absente');
           e.value = o.value; e.dispatchEvent(new Event('change', { bubbles: true }));
-        } else if (a.type === 'check') { if (!e.checked) e.click(); }
+        } else if (a.type === 'check') { if (!(e.checked || e.getAttribute('aria-checked') === 'true')) e.click(); }
         else if (a.type === 'upload') {
           const f = files[a.file];
           if (!f) throw new Error('fichier absent');

@@ -138,7 +138,8 @@ def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> 
     if not prefs.get("jobs"):
         return {"found": 0, "new": 0, "errors": ["Aucun métier ciblé."]}
     known = set(db.scalars(select(Offer.url).where(Offer.user_id == user.id)))
-    postings, errors = discovery.search_all(prefs, get_settings(), sources, search_terms(prefs["jobs"]), known)
+    stats: list[dict] = []
+    postings, errors = discovery.search_all(prefs, get_settings(), sources, search_terms(prefs["jobs"]), known, stats)
     new = 0
     for p in postings:
         if new >= MAX_NEW_PER_RUN:
@@ -166,7 +167,8 @@ def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> 
         if needs_read(o) and o.created_at.replace(tzinfo=o.created_at.tzinfo or waited.tzinfo) > waited:
             continue
         queue.enqueue(db, "match", {"offer_id": o.id}, user.id, dedupe_key=f"match:{o.id}")
-    journal(db, user.id, "discover", f"{len(postings)} offres lues, {new} nouvelles", found=len(postings), new=new, errors=errors)
+    journal(db, user.id, "discover", f"{len(postings)} offres lues, {new} nouvelles", found=len(postings), new=new, errors=errors,
+            sources=stats)
     return {"found": len(postings), "new": new, "errors": errors}
 
 

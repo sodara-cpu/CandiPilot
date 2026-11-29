@@ -35,7 +35,7 @@ async function waitLoaded(tabId, timeout = 30000) {
   while (Date.now() - t0 < timeout) {
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab) throw new Error('onglet fermé');
-    if (tab.status === 'complete') { await sleep(1200); return; }   // laisse le temps aux scripts de la page
+    if (tab.status === 'complete' && tab.url && !tab.url.startsWith('about:')) { await sleep(1200); return; }   // laisse le temps aux scripts de la page
     await sleep(400);
   }
 }
@@ -45,7 +45,40 @@ async function inPage(tabId, fn, args = []) {
   const [res] = await chrome.scripting.executeScript({ target: { tabId }, func: fn, args });
   return res?.result;
 }
-const snap = (tabId) => inPage(tabId, () => window.__candipilot.snapshot());
+const VERSION = chrome.runtime.getManifest().version;
+const snap = async (tabId) => ({ ...(await inPage(tabId, () => window.__candipilot.snapshot())), capabilities: ['screenshot'] });
+
+// Les candidatures s'ouvrent dans une fenêtre CandiPilot dédiée, à côté de ton travail : on y voit ce que fait
+// le pilote, et l'onglet y est actif, ce qui permet une capture d'écran quand Claude doit regarder la page.
+async function workWindow(url) {
+  const { cpWindow } = await chrome.storage.session.get('cpWindow');
+  if (cpWindow && await chrome.windows.get(cpWindow).catch(() => null)) return { windowId: cpWindow };
+  const w = await chrome.windows.create({ url, focused: false, state: 'normal', width: 1280, height: 900 });
+  await chrome.storage.session.set({ cpWindow: w.id });
+  return { windowId: w.id, tab: w.tabs[0] };
+}
+async function openWork(url) {
+  const { windowId, tab } = await workWindow(url);
+  if (tab) return tab;
+  const t = await chrome.tabs.create({ windowId, url, active: true });
+  // Un seul onglet de travail à la fois dans la fenêtre CandiPilot : les anciens sont refermés.
+  for (const old of await chrome.tabs.query({ windowId })) if (old.id !== t.id) chrome.tabs.remove(old.id).catch(() => {});
+  return t;
+}
+
+// Capture de l'onglet (réduite à 1280 px de large) pour que Claude voie la page quand la liste d'éléments ne suffit pas.
+async function screenshot(tabId) {
+  const tab = await chrome.tabs.update(tabId, { active: true });
+  await sleep(400);
+  const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 70 }).catch(() => null);
+  if (!url) return null;
+  const bmp = await createImageBitmap(await (await fetch(url)).blob());
+  const w = Math.min(1280, bmp.width), h = Math.round(bmp.height * (w / bmp.width));
+  const c = new OffscreenCanvas(w, h); c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+  const buf = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.7 })).arrayBuffer());
+  let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return { image: 'data:image/jpeg;base64,' + btoa(bin), width: w };
+}
 
 function notifyUser(id, title, message, withResume) {
   chrome.notifications.create('cp-' + id, {
@@ -100,7 +133,12 @@ async function drive(tab, job, files) {
   for (let i = 0; i < 40; i++) {
     await waitLoaded(tab.id);
     const s = await snap(tab.id);
-    const r = await api('/api/agent/step', { application_id: job.application_id, snapshot: s });
+    let r = await api('/api/agent/step', { application_id: job.application_id, snapshot: s });
+    if (r.need_screenshot) {
+      const shot = await screenshot(tab.id);
+      const s2 = shot ? { ...s, screenshot: shot.image, screenshot_w: shot.width } : { ...s, capabilities: [] };
+      r = await api('/api/agent/step', { application_id: job.application_id, snapshot: s2 });
+    }
     if (r.actions?.length) await inPage(tab.id, (a, f) => window.__candipilot.run(a, f), [r.actions, files]);
     if (r.highlight) await inPage(tab.id, (id) => window.__candipilot.highlight(id), [r.highlight]);
     if (!r.stop) { await sleep(STEP_PAUSE_MS); continue; }
@@ -148,8 +186,12 @@ async function readOffer(job) {
 async function runJob(job) {
   if (job.kind === 'read') return readOffer(job);
   const files = await loadFiles(job.files);
-  const tab = await chrome.tabs.create({ url: job.url, active: false });
-  try { await drive(tab, job, files); } catch (e) { console.warn('[CandiPilot]', e); }
+  const tab = await openWork(job.url);
+  try { await drive(tab, job, files); }
+  catch (e) {   // l'échec est dit au serveur : la candidature ne reste pas « en cours » indéfiniment
+    console.warn('[CandiPilot]', e);
+    await api('/api/agent/abort', { application_id: job.application_id, error: String(e.message || e).slice(0, 300) }).catch(() => {});
+  }
 }
 
 async function tick() {
@@ -159,7 +201,7 @@ async function tick() {
   try {
     // Par passage : au plus 5 candidatures et 20 fiches lues, puis pause jusqu'au suivant.
     for (let applied = 0, read = 0; applied < 5 && read < 20;) {
-      const { job } = await api('/api/agent/next?reads=1');
+      const { job } = await api(`/api/agent/next?reads=1&v=${VERSION}`);
       if (!job) break;
       try { await runJob(job); } catch (e) { console.warn('[CandiPilot]', e); }
       if (job.kind === 'read') { read++; await sleep(2500 + Math.random() * 3500); }

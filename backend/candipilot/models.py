@@ -58,6 +58,8 @@ class User(Base):
     notify_email: Mapped[bool] = mapped_column(Boolean, default=True)
     telegram_chat_id: Mapped[str] = mapped_column(String(64), default="")
     paused: Mapped[bool] = mapped_column(Boolean, default=False)   # interrupteur général de l'automatisation
+    extension_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # dernier passage
+    extension_version: Mapped[str] = mapped_column(String(20), default="")
 
     profile: Mapped["Profile"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
     preferences: Mapped["Preferences"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
