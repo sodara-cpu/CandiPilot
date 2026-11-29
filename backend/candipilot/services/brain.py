@@ -397,6 +397,9 @@ Méthode : observe, fais une à quelques actions sûres, puis vérifie sur la ca
 - Remplis chaque champ avec les données du candidat fournies ci-dessous, mot pour mot. Clique dans le champ, puis tape.
 - N'invente rien : aucune expérience, diplôme, compétence, date ou réponse absente des données. Si une information
   obligatoire manque, report need_user avec une question précise.
+- Pour joindre un document : upload_document. Si tu cliques plutôt sur un bouton « Importer / Télécharger mon CV »,
+  le sélecteur de fichiers de l'ordinateur ne s'ouvre pas : CandiPilot y dépose lui-même le CV (ou la lettre)
+  enregistré sur la plateforme. N'utilise jamais un autre fichier.
 - need=question est réservé aux informations sur le candidat (diplôme, salaire, disponibilité…). Un blocage
   technique (bouton introuvable, onglet, page qui ne charge pas) : report need_user, need=other, message clair.
 - Documents : outil upload_document (cv, et letter si un champ lettre existe).
@@ -494,6 +497,9 @@ def _fake_screen_turn(self, messages: list[dict], payload: dict) -> list[dict]:
         if v:
             acts += [use("left_click", {"coordinate": b["center"]}), use("type", {"text": v})]
     files = [b for b in boxes if b.get("type") == "file" and not b.get("filled")]
+    imp = next((b for b in boxes if b.get("type") in ("button", "clickable") and re.search(r"importer|upload|joindre", b.get("label") or "", re.I)), None)
+    if files and imp:                     # comme Claude : champs d'abord, puis clic sur le bouton « Importer » du site
+        return acts or [use("left_click", {"coordinate": imp["center"]})]
     if files:
         acts.append(use("upload_document", {"document": "cv", "coordinate": files[0]["center"]}, False))
     if acts:

@@ -44,6 +44,14 @@ JOB3 = """<html><body style="margin:0"><div onclick="location='/apply'" style="p
 background:#172A46;color:#fff;font:32px sans-serif;display:flex;align-items:center;justify-content:center;cursor:pointer">Je postule</div>
 <p style="margin-top:360px">Bouton sans lien ni rôle : seule une capture d'écran permet de le trouver.</p></body></html>"""
 JOB4 = """<html><body><h1>Analyste crédit</h1><button onclick="window.open('/apply')">Postuler</button></body></html>"""
+FORM6 = """<html><body><h1>Candidature Boulanger</h1>
+<form id="f" method="post" action="/submit" enctype="multipart/form-data">
+<label for="fn">Prénom</label><input id="fn" name="first_name" required>
+<label for="ln">Nom</label><input id="ln" name="last_name" required>
+<label for="em">E-mail</label><input id="em" name="email" type="email" required>
+<div><input id="cv" name="resume" type="file" style="display:none">
+<button type="button" onclick="document.getElementById('cv').click()">Importer mon CV</button></div>
+<button type="submit">Envoyer ma candidature</button></form></body></html>"""
 THANKS = "<html><body><h1>Thank you for applying to Acme!</h1><p>Your application has been received.</p></body></html>"
 
 
@@ -58,7 +66,7 @@ class Site(BaseHTTPRequestHandler):
         self.wfile.write(html.encode())
 
     def do_GET(self):
-        self._send({"/job": JOB, "/apply": FORM, "/merci": THANKS, "/job2": JOB2, "/login": LOGIN, "/job3": JOB3, "/job4": JOB4}.get(self.path, "introuvable"))
+        self._send({"/job": JOB, "/apply": FORM, "/merci": THANKS, "/job2": JOB2, "/login": LOGIN, "/job3": JOB3, "/job4": JOB4, "/apply6": FORM6}.get(self.path, "introuvable"))
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -268,6 +276,35 @@ def main() -> int:
         assert a["status"] == "prefilled" and not received.get("raw"), f"statut final {a['status']}"
         assert filled and filled[0] == "Camille" and filled[1] == 1, filled
         print("✓ site en « rempli, envoyé par moi » : formulaire rempli avec le CV, aucun envoi")
+
+        # Scénario 6 : bouton « Importer mon CV » qui ouvrirait le sélecteur de fichiers de l'ordinateur.
+        # Le sélecteur est intercepté et le CV enregistré sur CandiPilot est joint.
+        received.clear()
+        assert c.put("/api/sites", json={"domain": "127.0.0.1", "level": "auto"}).status_code == 200
+        c.post("/api/offers", json={"url": f"http://127.0.0.1:{SITE}/apply6", "title": "Analyste financier contrôle", "company": "Fabre",
+                                    "location": "Paris", "description": "Analyste financier"})
+        for _ in range(60):
+            a6 = [x for x in c.get("/api/applications").json() if x["offer"]["company"] == "Fabre"]
+            if a6 and a6[0]["status"] == "queued":
+                break
+            time.sleep(0.5)
+        aid = a6[0]["id"]
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                f"{tmp}/chrome", executable_path=os.environ.get("CHROME", "/usr/bin/google-chrome"), headless=True,
+                args=[f"--disable-extensions-except={ROOT / 'extension'}", f"--load-extension={ROOT / 'extension'}", "--no-sandbox"])
+            sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
+            sw.evaluate("() => { tick(); return 0; }")
+            for _ in range(120):
+                a = c.get(f"/api/applications/{aid}").json()
+                if a["status"] in ("submitted", "failed", "uncertain", "needs_user", "prefilled"):
+                    break
+                time.sleep(0.5)
+            ctx.close()
+        raw = received.get("raw", b"")
+        print("  étapes :", [e["message"][:60] for e in a["events"] if e["kind"] == "agent_step"])
+        assert a["status"] == "submitted" and b'filename="CV_' in raw and b"%PDF" in raw, f"statut final {a['status']}"
+        print("✓ bouton « Importer mon CV » : sélecteur de l'ordinateur intercepté, CV de CandiPilot joint, envoyée")
         return 0
     finally:
         for pr in procs:

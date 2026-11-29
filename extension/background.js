@@ -186,9 +186,34 @@ async function finish(tab, job, files, r) {
 // « CandiPilot a commencé le débogage de ce navigateur » : c'est normal, et cela s'arrête à la fin du dépôt.
 const attached = new Set();
 async function attach(tabId) {
-  if (attached.has(tabId)) return;
-  await chrome.debugger.attach({ tabId }, '1.3');
-  attached.add(tabId);
+  if (!attached.has(tabId)) { await chrome.debugger.attach({ tabId }, '1.3'); attached.add(tabId); }
+  await interceptChooser(tabId);
+}
+// Le sélecteur de fichiers de l'ordinateur ne doit jamais s'ouvrir : Chrome nous le signale à la place,
+// et CandiPilot y dépose lui-même le CV (ou la lettre) enregistré sur la plateforme.
+const choosers = new Map();
+async function interceptChooser(tabId) {
+  await cdp(tabId, 'Page.enable').catch(() => {});
+  await cdp(tabId, 'Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {});
+}
+chrome.debugger.onEvent.addListener((src, method, params) => {
+  if (method === 'Page.fileChooserOpened') choosers.set(src.tabId, params);
+});
+async function fillChooser(tabId, files) {
+  const c = choosers.get(tabId); choosers.delete(tabId);
+  if (!c?.backendNodeId) return null;
+  const { object } = await cdp(tabId, 'DOM.resolveNode', { backendNodeId: c.backendNodeId });
+  const label = (await cdp(tabId, 'Runtime.callFunctionOn', { objectId: object.objectId, returnByValue: true,
+    functionDeclaration: `function () { const l = (this.labels && this.labels[0]) || this.closest('label, fieldset, section, div');
+      return ((l && l.innerText) || this.name || this.id || '').slice(0, 200); }` })).result.value || '';
+  const doc = /lettre|cover|motivation/i.test(label) && files.letter ? 'letter' : 'cv';
+  const f = files[doc] || files.cv;
+  if (!f) return { error: 'Aucun CV enregistré sur CandiPilot pour ce champ.' };
+  await cdp(tabId, 'Runtime.callFunctionOn', { objectId: object.objectId, arguments: [{ value: f.b64 }, { value: f.name }, { value: f.mime }],
+    functionDeclaration: `function (b64, name, mime) { const bin = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+      const dt = new DataTransfer(); dt.items.add(new File([bin], name, { type: mime }));
+      this.files = dt.files; this.dispatchEvent(new Event('input', { bubbles: true })); this.dispatchEvent(new Event('change', { bubbles: true })); }` });
+  return { text: `Sélecteur de fichiers intercepté : ${doc === 'letter' ? 'lettre' : 'CV'} de CandiPilot joint (${f.name}).` };
 }
 async function detach(tabId) {
   if (!attached.has(tabId)) return;
@@ -249,6 +274,8 @@ async function act(tab, a, k, imgW, files, allowSubmit) {
       if (hit.submit && !allowSubmit) return { blocked: 'submit', text: 'Envoi final non autorisé : laissé au candidat.' };
       await mouse(tab.id, cx, cy, ...CLICKS[a.name]);
     } else await mouse(tab.id, 0, 0, ...CLICKS[a.name]);
+    await sleep(400);
+    if (choosers.has(tab.id)) return (await fillChooser(tab.id, files)) || { text: 'OK' };
     return { text: hit.text ? `Cliqué : ${hit.text}` : 'OK', ...(hit.submit ? { submit_click: true } : {}) };
   }
   if (a.name === 'type') {
@@ -257,7 +284,12 @@ async function act(tab, a, k, imgW, files, allowSubmit) {
     await cdp(tab.id, 'Input.insertText', { text: String(i.text || '') });
     return { text: 'OK' };
   }
-  if (a.name === 'key') { for (let n = 0; n < Math.min(i.repeat || 1, 50); n++) await pressKey(tab.id, String(i.text || '')); return { text: 'OK' }; }
+  if (a.name === 'key') {
+    for (let n = 0; n < Math.min(i.repeat || 1, 50); n++) await pressKey(tab.id, String(i.text || ''));
+    await sleep(300);
+    if (choosers.has(tab.id)) return (await fillChooser(tab.id, files)) || { text: 'OK' };   // Entrée sur un bouton « Importer »
+    return { text: 'OK' };
+  }
   if (a.name === 'scroll') {
     const d = 120 * Math.min(i.scroll_amount || 3, 15), dir = i.scroll_direction || 'down';
     const [x, y] = i.coordinate ? [cx, cy] : [400, 300];
@@ -291,6 +323,7 @@ async function driveScreen(tab, job, files) {
   let results = [];
   for (let turn = 0; turn < 45; turn++) {
     await waitLoaded(tab.id);
+    await interceptChooser(tab.id);     // à chaque page : jamais le sélecteur de fichiers de l'ordinateur
     const s = await shot(tab.id);
     const vw = (await inPage(tab.id, () => innerWidth).catch(() => s.width)) || s.width;
     const k = vw / s.width;
