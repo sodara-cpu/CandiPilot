@@ -869,7 +869,7 @@ async function viewOffers() {
   const qs = (offset) => `/api/offers/page?group=${UI.offerGroup || "good"}&q=${encodeURIComponent(UI.offerQuery || "")}&sort=${UI.offerSort}&offset=${offset}&limit=30`;
   const [page, apps, dash] = await Promise.all([api(qs(0)), api("/api/applications"), api("/api/dashboard")]);
   Object.assign(S, { apps, dash });
-  let offers = page.items, total = page.total, counts = page.counts;
+  let offers = page.items, total = page.total, counts = page.counts, marks = page.marks || [], start = 0;
   const appBy = Object.fromEntries(S.apps.map((a) => [a.offer.id, a]));
   const min = Number(S.me.preferences.min_score) || 70;
   const LABEL = { good: "Retenues", pending: "En analyse", out: "Écartées", all: "Toutes" };
@@ -881,8 +881,9 @@ async function viewOffers() {
     ${counts.all || UI.offerQuery ? `<div class="toolbar" role="search"><div class="with-icon">${icon("search")}<label class="sr-only" for="oq">Rechercher une offre</label><input id="oq" type="search" placeholder="Entreprise, poste, ville" value="${esc(UI.offerQuery)}"></div>
         <label class="sr-only" for="osort">Trier</label><select id="osort"><option value="score" ${UI.offerSort === "score" ? "selected" : ""}>Plus pertinentes</option><option value="recent" ${UI.offerSort === "recent" ? "selected" : ""}>Plus récentes</option></select></div>
       <div class="chips" role="group" aria-label="Filtrer">${Object.keys(LABEL).map((g) => `<button type="button" class="chip-btn" data-og="${g}" aria-pressed="${UI.offerGroup === g}">${LABEL[g]} <em>${count(g)}</em></button>`).join("")}</div>
-      <p class="result-count" id="ocount" aria-live="polite"></p><ul class="list" id="oresults"></ul>
-      <div class="more-row" id="omore"></div>`
+      <p class="result-count" id="ocount" aria-live="polite"></p>
+      <div class="olist"><div class="olist-main"><div class="more-row" id="oprev"></div><ul class="list" id="oresults"></ul><div class="more-row" id="omore"></div></div>
+        <nav class="lift" id="lift" aria-label="Aller dans la liste"></nav></div>`
     : `<div class="panel empty">${icon("search")}<h2>${S.dash.search_running ? "Recherche en cours" : "Pas encore d'offre"}</h2><p>${S.dash.search_running ? "Les premières offres arrivent dans quelques minutes." : "Lance une recherche : CandiPilot interroge les sources listées à droite, puis analyse chaque offre."}</p></div>`}
     </div><aside class="dash-side">${sourcesPanel()}</aside></div>
     <section class="section"><details class="panel"><summary class="panel-pad spread" style="cursor:pointer;list-style:none"><span><b>Ajouter une annonce trouvée ailleurs</b><br><span class="caption">Elle suit le même circuit : analyse, préparation, envoi.</span></span>${icon("upload")}</summary>
@@ -910,24 +911,47 @@ async function viewOffers() {
           ${a ? `<a class="btn" href="#/candidatures/${a.id}">Voir la candidature</a>` : ""}</div></div></details></li>`;
   };
   const fmt = (n) => n.toLocaleString("fr-FR");
+  const PAGE = 30;
+  // Ascenseur : haut, bas, repères (niveaux de pertinence ou périodes) et une piste cliquable qui saute n'importe où.
+  const lift = () => {
+    const box = document.getElementById("lift"); if (!box) return;
+    const had = box.contains(document.activeElement) ? (document.activeElement.classList.contains("lift-track") ? ".lift-track" : document.activeElement.classList.contains("down") ? ".lift-end.down" : null) : null;
+    if (total <= PAGE) { box.innerHTML = ""; return; }
+    const pct = (o) => Math.min(100, (o / total) * 100);
+    box.innerHTML = `<button type="button" class="lift-end" data-go="0" aria-label="Haut de la liste">${icon("arrow-left", "ico-s")}</button>
+      <div class="lift-track" role="slider" tabindex="0" aria-label="Position dans la liste" aria-valuemin="1" aria-valuemax="${total}" aria-valuenow="${start + 1}" aria-valuetext="Offres ${fmt(start + 1)} à ${fmt(Math.min(total, start + offers.length))} sur ${fmt(total)}">
+        <span class="lift-win" style="top:${pct(start)}%;height:${Math.max(3, pct(offers.length))}%"></span>
+        ${marks.map((m) => `<button type="button" class="lift-mark" style="top:${pct(m.offset)}%" data-go="${m.offset}" title="${esc(m.label)} : ${fmt(m.count)}"><span>${esc(m.label)}</span></button>`).join("")}</div>
+      <button type="button" class="lift-end down" data-go="${Math.max(0, total - PAGE)}" aria-label="Bas de la liste">${icon("arrow-left", "ico-s")}</button>`;
+    box.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); go(+b.dataset.go); }));
+    const tr = box.querySelector(".lift-track");
+    tr.addEventListener("click", (e) => { const r = tr.getBoundingClientRect(); go(Math.floor(((e.clientY - r.top) / r.height) * total / PAGE) * PAGE); });
+    tr.addEventListener("keydown", (e) => {
+      const k = { ArrowDown: PAGE, PageDown: PAGE * 5, ArrowUp: -PAGE, PageUp: -PAGE * 5 }[e.key];
+      if (k) { e.preventDefault(); go(start + k); } else if (e.key === "Home") { e.preventDefault(); go(0); } else if (e.key === "End") { e.preventDefault(); go(total - 1); }
+    });
+    if (had) box.querySelector(had)?.focus({ preventScroll: true });   // clavier : le focus reste sur l'ascenseur
+  };
+  const go = async (to) => {                  // saute à une position : la page qui la contient s'affiche
+    to = Math.max(0, Math.min(Math.max(0, total - PAGE), Math.round(to)));   // la dernière page est toujours pleine
+    const r = await api(qs(to)); offers = r.items; total = r.total; counts = r.counts; marks = r.marks || marks; start = to; draw();
+    document.getElementById("ocount").scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
   const draw = () => {
-    document.getElementById("ocount").textContent = total ? `${fmt(offers.length)} sur ${fmt(total)} ${total > 1 ? "offres" : "offre"}` : "";
+    document.getElementById("ocount").textContent = total ? (total > offers.length ? `Offres ${fmt(start + 1)} à ${fmt(start + offers.length)} sur ${fmt(total)}` : plural(total, "offre", "offres")) : "";
+    const here = marks.filter((m) => m.offset <= start).pop();
     document.getElementById("oresults").innerHTML = offers.length ? offers.map(row).join("")
       : `<li class="empty"><p>${UI.offerQuery ? "Aucune offre ne correspond à cette recherche." : emptyWhy[UI.offerGroup]}</p></li>`;
-    const left = total - offers.length;
-    document.getElementById("omore").innerHTML = left > 0
-      ? `<button class="btn secondary" type="button" id="omore-btn">Afficher ${fmt(Math.min(30, left))} de plus <span class="caption">(${fmt(left)} restantes)</span></button>` : "";
-    document.getElementById("omore-btn")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
-      const next = await api(qs(offers.length)); offers = offers.concat(next.items); total = next.total; counts = next.counts;
-      const first = offers.length - next.items.length; draw();
-      document.querySelectorAll("#oresults > li")[first]?.querySelector("summary")?.focus({ preventScroll: true });   // clavier : on reprend où l'on était
-    }));
+    document.getElementById("oprev").innerHTML = start > 0 ? `<button class="btn secondary" type="button" data-step="-1">${fmt(PAGE)} précédentes</button>${here ? `<span class="caption">${esc(here.label)}</span>` : ""}` : "";
+    document.getElementById("omore").innerHTML = start + offers.length < total ? `<button class="btn secondary" type="button" data-step="1">${fmt(Math.min(PAGE, total - start - offers.length))} suivantes <span class="caption">(${fmt(total - start - offers.length)} restantes)</span></button>` : "";
+    $app.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => busy(b, () => go(start + PAGE * +b.dataset.step))));
+    lift();
   };
   let seq = 0;
   const reload = async () => {                // filtre, recherche ou tri changés : on repart de la première page
     const my = ++seq, r = await api(qs(0));
     if (my !== seq) return;                   // une frappe plus récente a déjà relancé la recherche
-    offers = r.items; total = r.total; counts = r.counts;
+    offers = r.items; total = r.total; counts = r.counts; marks = r.marks || []; start = 0;
     $app.querySelectorAll("[data-og]").forEach((b) => { b.querySelector("em").textContent = fmt(counts[b.dataset.og] ?? 0); });
     draw();
   };

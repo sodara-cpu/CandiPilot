@@ -1,13 +1,15 @@
 """Offres, candidatures, tableau de bord."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import AppStatus, Application, Event, Offer, Task, User
+from ..models import AppStatus, Application, Event, Offer, Task, User, now
 from ..security import current_user
 from ..services import agent, discovery, pipeline, queue
 from ..services.pipeline import TransitionError
@@ -99,7 +101,24 @@ def offers_page(group: str = "good", q: str = "", sort: str = "score", offset: i
     order = (Offer.created_at.desc(), Offer.id.desc()) if sort == "recent" else (Offer.score.desc().nulls_last(), Offer.id.desc())
     rows = db.scalars(stmt.order_by(*order).offset(max(0, offset)).limit(limit)).all()
     total = counts.get(group if group in conds else "all", 0)
-    return {"items": [_offer(o) for o in rows], "total": total, "counts": counts, "offset": offset, "limit": limit}
+    # Repères de l'ascenseur : où commence chaque niveau de pertinence (ou chaque période), dans l'ordre affiché.
+    if sort == "recent":
+        t = now()
+        bands = [("Aujourd'hui", Offer.created_at >= t - timedelta(days=1)),
+                 ("Cette semaine", and_(Offer.created_at < t - timedelta(days=1), Offer.created_at >= t - timedelta(days=7))),
+                 ("Ce mois-ci", and_(Offer.created_at < t - timedelta(days=7), Offer.created_at >= t - timedelta(days=30))),
+                 ("Plus ancien", Offer.created_at < t - timedelta(days=30))]
+    else:
+        bands = [("Très pertinente", Offer.score >= 85), ("Pertinente", and_(Offer.score >= 70, Offer.score < 85)),
+                 ("Possible", and_(Offer.score >= 50, Offer.score < 70)), ("Peu pertinente", Offer.score < 50),
+                 ("En analyse", Offer.score.is_(None))]
+    marks, at = [], 0
+    for label, c in bands:
+        n = db.scalar(select(func.count()).select_from(stmt.where(c).subquery())) or 0
+        if n:
+            marks.append({"label": label, "offset": at, "count": n})
+        at += n
+    return {"items": [_offer(o) for o in rows], "total": total, "counts": counts, "offset": offset, "limit": limit, "marks": marks}
 
 
 @router.get("/offers")

@@ -675,3 +675,6 @@ def test_offres_par_pages(client, sent, fake_sources):
     r3 = client.get("/api/offers/page?group=all&q=borel&limit=100").json()
     assert r3["total"] == 125 and all(o["company"] == "Borel" for o in r3["items"])
     assert len(client.get("/api/offers").json()) <= 300            # ancien contrat inchangé
+    m = client.get("/api/offers/page?group=all&limit=30").json()["marks"]
+    assert [x["label"] for x in m] == ["Très pertinente", "Peu pertinente", "En analyse"] and [x["offset"] for x in m] == [0, 50, 200]
+    assert sum(x["count"] for x in m) == 250

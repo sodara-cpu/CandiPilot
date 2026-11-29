@@ -803,3 +803,32 @@ details.offer[open] > summary { border-bottom: 1px solid var(--line); }
 .set-links .btn { min-height: 36px; padding: 0 var(--s2); }
 .more-row { display: flex; justify-content: center; margin-top: var(--s4); }
 .more-row .btn .caption { margin-left: 6px; color: var(--ink-3); font-weight: 400; }
+
+/* ascenseur de la liste d'offres : haut, bas, repères de pertinence ou de date, piste cliquable */
+.olist { display: grid; grid-template-columns: minmax(0, 1fr) 132px; gap: var(--s4); align-items: start; }
+.olist-main { min-width: 0; display: grid; gap: var(--s3); }
+.olist .more-row { margin: 0; gap: var(--s3); align-items: center; }
+.olist .more-row:empty { display: none; }
+.lift { position: sticky; top: 96px; height: min(62vh, 560px); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 6px; justify-items: start; }
+.lift:empty { display: none; }
+.lift-end { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
+.lift-end:hover { border-color: var(--action); color: var(--action); }
+.lift-end .ico { transform: rotate(90deg); }
+.lift-end.down .ico { transform: rotate(-90deg); }
+.lift-track { position: relative; width: 36px; height: 100%; border-radius: 10px; background: var(--surface-2); cursor: pointer; }
+.lift-track:hover { background: #E3E8F0; }
+.lift-win { position: absolute; left: 4px; right: 4px; min-height: 10px; border-radius: 6px; background: var(--action); transition: top var(--dur) var(--ease); }
+.lift-mark { position: absolute; left: 0; display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; cursor: pointer; transform: translateY(-1px); }
+.lift-mark::before { content: ""; width: 36px; height: 2px; background: var(--ink-3); opacity: .45; }
+.lift-mark span { font: var(--t-caption); font-size: 12px; color: var(--ink-2); white-space: nowrap; padding: 1px 6px; border-radius: 6px; background: var(--glass-strong); }
+.lift-mark:hover span, .lift-mark:focus-visible span { color: var(--action); }
+@media (max-width: 900px) {
+  .olist { grid-template-columns: minmax(0, 1fr) 40px; gap: var(--s2); }
+  .lift-mark span { display: none; }
+  .lift { top: 76px; height: 55vh; }
+}
+#ocount { scroll-margin-top: 104px; }
+.lift-track { background: var(--surface); border: 1px solid var(--line-2); }
+.lift-track:hover { background: var(--surface-2); }
+.lift-win { min-height: 14px; }
+@media (max-width: 900px) { #ocount { scroll-margin-top: 76px; } }
