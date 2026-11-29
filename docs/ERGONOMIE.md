@@ -56,6 +56,12 @@ et un outil de test (`tools/ui/flow.py`). Serveur, extension, API, données, mod
     l'extension), téléchargement de toutes ses données (JSON), page Documents, retrait d'une offre (ne revient plus
     aux recherches), retrait d'une règle de site. Sessions web expirées après 30 jours sans activité. Aucune colonne
     ajoutée : les liens de réinitialisation sont des sessions de type `reset`.
+11. **Légal et vérification** : mentions légales, politique de confidentialité et conditions d'utilisation
+    (`web/assets/legal.js`, français et anglais, éditeur Christian SODARA), liées depuis le pied de la page d'accueil,
+    les écrans de connexion et Réglages. Case de consentement obligatoire à l'inscription (événement `consent`, version
+    des textes). Confirmation de l'adresse e-mail (lien 48 h, bandeau non bloquant, renvoi) dès qu'un canal d'e-mail
+    est configuré ; migration `b7e5d1f0a9c3` (colonnes `users.email_verified_at` et `users.lang`, comptes existants
+    considérés comme confirmés).
 
 ## Hors chantier (modèle de données), à décider séparément
 

@@ -15,7 +15,9 @@ from ..db import get_db
 from ..models import AuthSession, Document, Preferences, Profile, SiteLevel, SiteRule, SubmitMode, User, now
 from ..security import (COOKIE, _h, current_user, drop_session, find_session, hash_password, login_limiter, new_session,
                         reset_limiter, verify_password)
-from ..services import documents, notify, pipeline, sites
+from ..services import documents, i18n, notify, pipeline, sites
+
+TERMS_VERSION = "2026-11-29"     # version des conditions et de la politique de confidentialité acceptée à l'inscription
 
 router = APIRouter(prefix="/api", tags=["compte"])
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -31,20 +33,74 @@ def _set_cookie(resp: Response, token: str) -> None:
                     max_age=30 * 24 * 3600, path="/")
 
 
+class TokenIn(BaseModel):
+    token: str
+
+
+class SignupIn(Credentials):
+    accept_terms: bool = False
+    lang: str = "fr"
+
+
+def mail_enabled() -> bool:
+    s = get_settings()
+    return bool(s.brevo_api_key or s.n8n_webhook_url or s.n8n_pull)
+
+
+def send_verification(db: Session, user: User) -> list[str]:
+    """Lien de confirmation de l'adresse de connexion (48 h). Sans canal d'e-mail, rien n'est envoyé."""
+    if not mail_enabled():
+        return []
+    db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.kind == "verify").delete(synchronize_session=False)
+    token = new_session(db, user, kind="verify")
+    subject, text = i18n.mail("verify_email", user)
+    return notify.send(db, user, "verify_email", subject, text, f"{get_settings().public_url}/#/verifier/{token}", account=True)
+
+
 @router.post("/auth/signup", status_code=201)
-def signup(body: Credentials, request: Request, response: Response, db: Session = Depends(get_db, scope="function")):
+def signup(body: SignupIn, request: Request, response: Response, db: Session = Depends(get_db, scope="function")):
     login_limiter.check(request.client.host if request.client else "?")
     email = body.email.strip().lower()
     if not EMAIL.match(email):
         raise HTTPException(422, "Adresse e-mail invalide.")
+    if not body.accept_terms:
+        raise HTTPException(422, "Accepte les conditions d'utilisation et la politique de confidentialité pour créer ton compte.")
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(409, "Un compte existe déjà avec cette adresse.")
-    user = User(email=email, password_hash=hash_password(body.password), daily_limit=get_settings().default_daily_limit)
+    user = User(email=email, password_hash=hash_password(body.password), daily_limit=get_settings().default_daily_limit,
+                lang=body.lang if body.lang in i18n.LANGS else "fr")
     user.profile, user.preferences = Profile(contact_email=email), Preferences()
     db.add(user)
     db.flush()
+    pipeline.journal(db, user.id, "consent", "Conditions d'utilisation et politique de confidentialité acceptées",
+                     version=TERMS_VERSION)
+    send_verification(db, user)
     _set_cookie(response, new_session(db, user))
     return {"id": user.id, "email": user.email}
+
+
+@router.post("/auth/verify")
+def verify_email(body: TokenIn, db: Session = Depends(get_db, scope="function")):
+    """Ouvert depuis l'e-mail, connecté ou non (le lien peut être ouvert sur un autre appareil)."""
+    s = find_session(db, body.token, "verify")
+    if not s:
+        raise HTTPException(410, "Ce lien a expiré ou a déjà servi. Renvoie un lien depuis CandiPilot.")
+    user = db.get(User, s.user_id)
+    user.email_verified_at = now()
+    db.delete(s)
+    pipeline.journal(db, user.id, "account", "Adresse e-mail confirmée")
+    return {"email": user.email}
+
+
+@router.post("/auth/verify/resend")
+def verify_resend(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    reset_limiter.check(f"verify:{user.id}")
+    if user.email_verified_at:
+        return {"sent": False, "verified": True}
+    if not mail_enabled():
+        raise HTTPException(503, "L'envoi d'e-mails n'est pas encore activé sur CandiPilot.")
+    send_verification(db, user)
+    return {"sent": True, "verified": False}
 
 
 @router.post("/auth/login")
@@ -75,8 +131,7 @@ class ForgotIn(BaseModel):
 def forgot(body: ForgotIn, request: Request, db: Session = Depends(get_db, scope="function")):
     """Envoie un lien de réinitialisation valable 1 heure. Réponse identique que le compte existe ou non ;
     mail=False signale seulement qu'aucun canal d'e-mail n'est configuré sur le serveur."""
-    s = get_settings()
-    if not (s.brevo_api_key or s.n8n_webhook_url or s.n8n_pull):
+    if not mail_enabled():
         return {"ok": True, "mail": False}
     email = body.email.strip().lower()
     reset_limiter.check(_ip(request))
@@ -86,16 +141,10 @@ def forgot(body: ForgotIn, request: Request, db: Session = Depends(get_db, scope
         db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.kind == "reset").delete(synchronize_session=False)
         token = new_session(db, user, kind="reset")
         link = f"{get_settings().public_url}/#/mot-de-passe/{token}"
-        sent = notify.send(db, user, "password_reset", "CandiPilot : réinitialiser ton mot de passe",
-                           "Tu as demandé à changer ton mot de passe CandiPilot. Ce lien est valable 1 heure et ne sert "
-                           "qu'une fois. Si tu n'es pas à l'origine de cette demande, ignore ce message : ton mot de passe reste inchangé.",
-                           link, account=True)
+        subject, text = i18n.mail("password_reset", user)
+        sent = notify.send(db, user, "password_reset", subject, text, link, account=True)
         pipeline.journal(db, user.id, "account", "Lien de réinitialisation demandé", channels=sent)
     return {"ok": True, "mail": True}
-
-
-class TokenIn(BaseModel):
-    token: str
 
 
 @router.post("/auth/reset/check")
@@ -121,6 +170,7 @@ def reset_password(body: ResetIn, response: Response, db: Session = Depends(get_
     _password_ok(body.password)
     user = db.get(User, s.user_id)
     user.password_hash = hash_password(body.password)
+    user.email_verified_at = user.email_verified_at or now()     # le lien reçu prouve que l'adresse est la sienne
     # Toutes les sessions web et les liens en cours tombent ; l'extension garde son jeton (révocable dans les réglages).
     db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.kind.in_(("web", "reset"))).delete(synchronize_session=False)
     pipeline.journal(db, user.id, "account", "Mot de passe réinitialisé")
@@ -163,11 +213,14 @@ def change_email(body: EmailIn, db: Session = Depends(get_db, scope="function"),
     if email != user.email and db.scalar(select(User).where(User.email == email)):
         raise HTTPException(409, "Un compte existe déjà avec cette adresse.")
     old = user.email
+    if email == old:
+        return {"email": email, "verification_sent": False}
     if user.profile and user.profile.contact_email in ("", old):
         user.profile.contact_email = email            # l'e-mail de candidature suivait l'ancienne adresse
     user.email = email
+    user.email_verified_at = None
     pipeline.journal(db, user.id, "account", "Adresse de connexion modifiée")
-    return {"email": email}
+    return {"email": email, "verification_sent": bool(send_verification(db, user)) or mail_enabled()}
 
 
 @router.get("/auth/sessions")
@@ -271,6 +324,7 @@ def me(user: User = Depends(current_user)):
     if seen is not None and seen.tzinfo is None:
         seen = seen.replace(tzinfo=timezone.utc)
     return {"id": user.id, "email": user.email, "submit_mode": user.submit_mode.value, "daily_limit": user.daily_limit,
+            "email_verified": bool(user.email_verified_at), "mail_enabled": mail_enabled(), "lang": i18n.lang_of(user),
             "tracker": {"configured": bool(user.tracker_url)},
             "extension": {"seen_at": seen.isoformat() if seen else None, "version": user.extension_version or "",
                           "connected": bool(seen and (datetime.now(timezone.utc) - seen).total_seconds() < 330)},
@@ -350,11 +404,13 @@ class SettingsIn(BaseModel):
     paused: bool | None = None
     notify_email: bool | None = None
     telegram_chat_id: str | None = None
+    lang: str | None = None
 
 
 @router.put("/settings")
 def put_settings(body: SettingsIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
-    from ..services import pipeline
+    if body.lang is not None and body.lang not in i18n.LANGS:
+        raise HTTPException(422, "Langue non prise en charge.")
     for k, v in body.model_dump(exclude_none=True).items():
         setattr(user, k, v)
     held = pipeline.hold_queued(db, user) if body.submit_mode == SubmitMode.validate else 0

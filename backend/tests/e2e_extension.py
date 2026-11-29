@@ -102,7 +102,7 @@ def main() -> int:
                     break
             except httpx.HTTPError:
                 time.sleep(0.3)
-        assert c.post("/api/auth/signup", json={"email": "e2e@test.fr", "password": "motdepasse1"}).status_code == 201
+        assert c.post("/api/auth/signup", json={"email": "e2e@test.fr", "password": "motdepasse1", "accept_terms": True}).status_code == 201
         c.put("/api/profile", json={"first_name": "Camille", "last_name": "Martin", "phone": "0600000000", "city": "Paris"})
         assert c.post("/api/profile/cv", files={"file": ("CV_Camille.pdf", cv_pdf(), "application/pdf")}).status_code == 200
         c.put("/api/preferences", json={"jobs": ["analyste financier"], "locations": ["Paris"], "min_score": 70})

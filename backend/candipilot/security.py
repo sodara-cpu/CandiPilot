@@ -54,6 +54,7 @@ def drop_session(db: Session, token: str) -> None:
 # Durées de vie côté serveur : une session web inutilisée 30 jours expire ; un lien de réinitialisation vaut 1 heure.
 WEB_IDLE = timedelta(days=30)
 RESET_TTL = timedelta(hours=1)
+VERIFY_TTL = timedelta(hours=48)
 
 
 def _aware(d: datetime) -> datetime:
@@ -67,7 +68,8 @@ def find_session(db: Session, token: str, kind: str) -> AuthSession | None:
     if not s:
         return None
     t = now()
-    if (kind == "web" and t - _aware(s.last_seen) > WEB_IDLE) or (kind == "reset" and t - _aware(s.created_at) > RESET_TTL):
+    if (kind == "web" and t - _aware(s.last_seen) > WEB_IDLE) or (kind == "reset" and t - _aware(s.created_at) > RESET_TTL) \
+            or (kind == "verify" and t - _aware(s.created_at) > VERIFY_TTL):
         db.delete(s)
         return None
     return s

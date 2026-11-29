@@ -11,7 +11,7 @@ if "new2" not in ck:
     _s.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "tests"))
     from conftest_helpers import cv_pdf
     c3 = httpx.Client(base_url=B, headers={"X-CandiPilot": "1"})
-    c3.post("/api/auth/signup", json={"email": "lea.roux@exemple.fr", "password": "motdepasse1"})
+    c3.post("/api/auth/signup", json={"email": "lea.roux@exemple.fr", "password": "motdepasse1", "accept_terms": True})
     c3.put("/api/profile", json={"first_name": "Léa", "last_name": "Roux"})
     c3.post("/api/profile/cv", files={"file": ("CV.pdf", cv_pdf(), "application/pdf")})
     c3.put("/api/preferences", json={"jobs": ["chargée de communication"], "locations": ["Nantes"]})

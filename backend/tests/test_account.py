@@ -76,10 +76,10 @@ def test_changer_mot_de_passe_et_sessions(client):
 
 def test_changer_email(client):
     _signup(client, "avant@test.fr")
-    _other().post("/api/auth/signup", json={"email": "pris@test.fr", "password": "motdepasse1"})
+    _other().post("/api/auth/signup", json={"email": "pris@test.fr", "password": "motdepasse1", "accept_terms": True})
     assert client.post("/api/auth/email", json={"email": "pris@test.fr", "password": "motdepasse1"}).status_code == 409
     assert client.post("/api/auth/email", json={"email": "apres@test.fr", "password": "faux0000"}).status_code == 403
-    assert client.post("/api/auth/email", json={"email": "Apres@Test.fr", "password": "motdepasse1"}).json() == {"email": "apres@test.fr"}
+    assert client.post("/api/auth/email", json={"email": "Apres@Test.fr", "password": "motdepasse1"}).json()["email"] == "apres@test.fr"
     me = client.get("/api/me").json()
     assert me["email"] == "apres@test.fr" and me["profile"]["contact_email"] == "apres@test.fr"
     assert _other().post("/api/auth/login", json={"email": "apres@test.fr", "password": "motdepasse1"}).status_code == 200
@@ -108,7 +108,7 @@ def test_export_documents_sites_et_retrait_d_offre(client, sent, monkeypatch, fa
     _discover(client, monkeypatch, fake_sources)
     assert client.get("/api/offers").json() == []                     # pas réimportée
     # Isolation entre comptes.
-    o = _other(); o.post("/api/auth/signup", json={"email": "intrus@test.fr", "password": "motdepasse1"})
+    o = _other(); o.post("/api/auth/signup", json={"email": "intrus@test.fr", "password": "motdepasse1", "accept_terms": True})
     assert o.delete(f"/api/offers/{oid}").status_code == 404
 
 
@@ -124,3 +124,29 @@ def test_mot_de_passe_oublie_sans_canal_e_mail(client, monkeypatch):
     _signup(client, "sanscanal@test.fr")
     monkeypatch.setattr(get_settings(), "n8n_webhook_url", "")
     assert client.post("/api/auth/forgot", json={"email": "sanscanal@test.fr"}).json() == {"ok": True, "mail": False}
+
+
+def test_inscription_consentement_et_verification(client, sent):
+    r = client.post("/api/auth/signup", json={"email": "verif@test.fr", "password": "motdepasse1"})
+    assert r.status_code == 422 and "conditions" in r.json()["detail"]
+    r = client.post("/api/auth/signup", json={"email": "verif@test.fr", "password": "motdepasse1", "accept_terms": True, "lang": "en"})
+    assert r.status_code == 201
+    me = client.get("/api/me").json()
+    assert me["email_verified"] is False and me["mail_enabled"] and me["lang"] == "en"
+    m = [c["json"] for c in sent if c["json"]["event"] == "verify_email"][-1]
+    assert m["subject"].startswith("CandiPilot: confirm")               # e-mail dans la langue du compte
+    token = re.search(r"#/verifier/(.+)$", m["link"]).group(1)
+    assert _other().post("/api/auth/verify", json={"token": token}).json() == {"email": "verif@test.fr"}   # sans session
+    assert client.get("/api/me").json()["email_verified"] is True
+    assert client.post("/api/auth/verify", json={"token": token}).status_code == 410
+    assert client.post("/api/auth/verify/resend").json() == {"sent": False, "verified": True}
+    # Changer d'adresse : à confirmer de nouveau.
+    assert client.post("/api/auth/email", json={"email": "verif2@test.fr", "password": "motdepasse1"}).json()["verification_sent"]
+    assert client.get("/api/me").json()["email_verified"] is False
+    assert [c["json"] for c in sent if c["json"]["event"] == "verify_email"][-1]["email"] == "verif2@test.fr"
+    # Langue de l'interface.
+    assert client.put("/api/settings", json={"lang": "de"}).status_code == 422
+    client.put("/api/settings", json={"lang": "fr"})
+    assert client.get("/api/me").json()["lang"] == "fr"
+    hist = client.get("/api/me/export").json()["history"]
+    assert any(h["kind"] == "consent" for h in hist)

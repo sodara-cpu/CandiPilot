@@ -9,7 +9,7 @@ from conftest import cv_pdf
 
 
 def _signup(client, email):
-    r = client.post("/api/auth/signup", json={"email": email, "password": "motdepasse1"})
+    r = client.post("/api/auth/signup", json={"email": email, "password": "motdepasse1", "accept_terms": True})
     assert r.status_code == 201, r.text
     client.put("/api/profile", json={"first_name": "Camille", "last_name": "Martin", "phone": "0600000000", "city": "Paris"})
     r = client.post("/api/profile/cv", files={"file": ("cv.pdf", cv_pdf(), "application/pdf")})
@@ -168,7 +168,7 @@ def test_site_interdit_et_isolation_des_comptes(client, sent, monkeypatch, fake_
 
 def test_securite_de_base(client):
     assert client.get("/api/me").status_code == 401
-    client.post("/api/auth/signup", json={"email": "sec@test.fr", "password": "motdepasse1"})
+    client.post("/api/auth/signup", json={"email": "sec@test.fr", "password": "motdepasse1", "accept_terms": True})
     r = client.put("/api/profile", json={"first_name": "X"}, headers={"X-CandiPilot": ""})
     assert r.status_code == 403                                               # anti-CSRF
     assert client.post("/api/hooks/discover-all").status_code == 401           # n8n : secret requis
@@ -184,9 +184,9 @@ def test_mode_releve_n8n(client, sent, monkeypatch, fake_sources):
     client.post("/api/agent/step", headers=ext, json={"application_id": job["application_id"], "snapshot": dict(FORM, signals={"captcha": True})})
     h = {"X-CandiPilot-Secret": "s3cret"}
     pending = [n for n in client.get("/api/hooks/notifications", headers=h).json() if n["email"] == "releve@test.fr"]
-    assert len(pending) == 1 and pending[0]["event"] == "needs_user" and pending[0]["reason"] == "captcha"
+    assert [n["event"] for n in pending] == ["verify_email", "needs_user"] and pending[1]["reason"] == "captcha"
     assert not [c for c in sent if c["json"].get("email") == "releve@test.fr"]      # rien poussé
-    assert client.post("/api/hooks/notifications/ack", headers=h, json={"ids": [pending[0]["id"]]}).json() == {"acknowledged": 1}
+    assert client.post("/api/hooks/notifications/ack", headers=h, json={"ids": [n["id"] for n in pending]}).json() == {"acknowledged": 2}
     assert not [n for n in client.get("/api/hooks/notifications", headers=h).json() if n["email"] == "releve@test.fr"]
 
 
@@ -552,7 +552,7 @@ def test_repartir_de_zero_garde_les_envois(client, sent, fake_sources):
     """Remise à zéro : offres et candidatures non envoyées effacées, envoyées gardées, recherche relancée."""
     from candipilot.db import SessionLocal
     from candipilot.models import Application, AppStatus, Offer, Task, User
-    assert client.post("/api/auth/signup", json={"email": "zero@test.fr", "password": "motdepasse1"}).status_code == 201
+    assert client.post("/api/auth/signup", json={"email": "zero@test.fr", "password": "motdepasse1", "accept_terms": True}).status_code == 201
     with SessionLocal() as db:
         uid = db.query(User).filter(User.email == "zero@test.fr").one().id
         for i, st in enumerate((AppStatus.submitted, AppStatus.needs_user, AppStatus.queued)):
@@ -596,7 +596,7 @@ def test_signal_rien_ne_part_sans_lancer(client, sent, monkeypatch, fake_sources
     """Mode « je donne le signal » : les candidatures prêtes attendent ; « Lancer » les envoie à l'extension."""
     from candipilot.db import SessionLocal
     from candipilot.models import Application, AppStatus, Offer, User
-    assert client.post("/api/auth/signup", json={"email": "signal@test.fr", "password": "motdepasse1"}).status_code == 201
+    assert client.post("/api/auth/signup", json={"email": "signal@test.fr", "password": "motdepasse1", "accept_terms": True}).status_code == 201
     with SessionLocal() as db:
         uid = db.query(User).filter(User.email == "signal@test.fr").one().id
         for i in range(2):
@@ -657,7 +657,7 @@ def test_offres_par_pages(client, sent, fake_sources):
     """Des milliers d'offres : pages, filtres et compteurs calculés côté serveur."""
     from candipilot.db import SessionLocal
     from candipilot.models import Application, AppStatus, Offer, User
-    assert client.post("/api/auth/signup", json={"email": "pages@test.fr", "password": "motdepasse1"}).status_code == 201
+    assert client.post("/api/auth/signup", json={"email": "pages@test.fr", "password": "motdepasse1", "accept_terms": True}).status_code == 201
     client.put("/api/preferences", json={"jobs": ["analyste"], "min_score": 70})
     with SessionLocal() as db:
         uid = db.query(User).filter(User.email == "pages@test.fr").one().id
@@ -685,7 +685,7 @@ def test_selection_multiple_postuler(client, sent, fake_sources):
     from candipilot.db import SessionLocal
     from candipilot.models import Application, AppStatus, Offer, Task, User
     from candipilot.services import pipeline
-    assert client.post("/api/auth/signup", json={"email": "multi@test.fr", "password": "motdepasse1"}).status_code == 201
+    assert client.post("/api/auth/signup", json={"email": "multi@test.fr", "password": "motdepasse1", "accept_terms": True}).status_code == 201
     client.put("/api/settings", json={"submit_mode": "validate", "paused": True})
     with SessionLocal() as db:
         uid = db.query(User).filter(User.email == "multi@test.fr").one().id

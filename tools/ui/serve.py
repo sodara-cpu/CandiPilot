@@ -18,7 +18,7 @@ for _ in range(60):
     try:
         c.get("/healthz"); break
     except httpx.HTTPError: time.sleep(0.3)
-c.post("/api/auth/signup", json={"email": "camille.martin@exemple.fr", "password": "motdepasse1"})
+c.post("/api/auth/signup", json={"email": "camille.martin@exemple.fr", "password": "motdepasse1", "accept_terms": True})
 c.put("/api/profile", json={"first_name": "Camille", "last_name": "Martin", "contact_email": "camille.martin@exemple.fr", "phone": "06 12 34 56 78", "city": "Lyon"})
 c.post("/api/profile/cv", files={"file": ("CV.pdf", cv_pdf(), "application/pdf")})
 c.put("/api/preferences", json={"jobs": ["contrôleur de gestion", "analyste financier"], "locations": ["Lyon", "Télétravail"], "contracts": ["cdi"], "min_score": 70})
@@ -59,7 +59,7 @@ for _ in range(7):
         break
 # Un deuxième compte vide pour les états « nouvel utilisateur ».
 c2 = httpx.Client(base_url=B, headers={"X-CandiPilot": "1"}, timeout=30)
-c2.post("/api/auth/signup", json={"email": "nouveau@exemple.fr", "password": "motdepasse1"})
+c2.post("/api/auth/signup", json={"email": "nouveau@exemple.fr", "password": "motdepasse1", "accept_terms": True})
 json.dump({"full": c.cookies.get("cp_session"), "new": c2.cookies.get("cp_session"),
            "sent": [a["id"] for a in c.get("/api/applications").json() if a["status"] == "submitted"][0]}, open(str(Path(__file__).resolve().parent / "cookies.json"), "w"))
 print("READY", flush=True)

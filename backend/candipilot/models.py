@@ -62,6 +62,8 @@ class User(Base):
     extension_version: Mapped[str] = mapped_column(String(20), default="")
     tracker_url: Mapped[str] = mapped_column(String(500), default="")      # Google Sheet (Apps Script) du candidat
     tracker_secret: Mapped[str] = mapped_column(String(64), default="")
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lang: Mapped[str] = mapped_column(String(5), default="fr")          # langue de l'interface et des e-mails
 
     profile: Mapped["Profile"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
     preferences: Mapped["Preferences"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")

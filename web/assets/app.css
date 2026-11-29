@@ -925,3 +925,26 @@ li.pickable > details > summary.item { padding-left: 46px; }
   .sess-row .doc-main, .doc-row .doc-main { flex: 1 1 calc(100% - 52px); }
   .sess-row > .btn, .doc-row > .btn, .sess-row > .status { margin-left: 48px; padding-left: 0; }
 }
+
+/* ---------------------------------------------------------------- inscription : consentement ; pages légales */
+.terms { display: grid; grid-template-columns: 20px 1fr; gap: var(--s2); align-items: start; font-size: 14px; line-height: 1.5; color: var(--ink-2); cursor: pointer; }
+.terms input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--action); }
+.terms a { color: var(--action); }
+.terms input[aria-invalid=true] { outline: 2px solid var(--bad); outline-offset: 2px; }
+.auth-aside .caption a { color: inherit; }
+.legal-page { min-height: 100vh; display: flex; flex-direction: column; }
+.legal-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s4) var(--s5); max-width: 960px; width: 100%; margin: 0 auto; }
+.legal { max-width: 72ch; width: 100%; margin: 0 auto; padding: var(--s5) var(--s5) var(--s8); background: rgba(255, 255, 255, .82); border-radius: var(--r4); }
+.legal h1 { margin-bottom: var(--s1); }
+.legal h2 { font-size: 19px; margin: var(--s6) 0 var(--s2); }
+.legal p, .legal li { line-height: 1.65; color: var(--ink-2); }
+.legal ul { padding-left: 20px; display: grid; gap: var(--s2); }
+.legal a { color: var(--action); }
+.legal-foot { padding: var(--s6) var(--s5); }
+.legal-foot nav, .legal-inline { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); justify-content: center; margin: 0; }
+.legal-inline { justify-content: flex-start; }
+.legal-foot a, .legal-inline a { color: var(--ink-2); font-size: 14px; }
+.legal-foot a[aria-current=page] { color: var(--ink); font-weight: 600; text-decoration: none; }
+@media (max-width: 600px) { .legal { padding: var(--s4) var(--s4) var(--s7); border-radius: 0; } .legal-head { padding: var(--s3) var(--s4); } }
+@media print { .legal-head .btn, .legal-foot { display: none; } .legal { background: none; } }
+.legal > h1 + .caption { margin: 0 0 var(--s5); }

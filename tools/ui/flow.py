@@ -17,6 +17,7 @@ with sync_playwright() as p:
     pg.fill("#a-email", "pas-un-email"); pg.fill("#a-pw", "court"); pg.click("button[type=submit]")
     expect(pg.locator("#a-email-err")).to_have_text("Saisis une adresse e-mail valide.")
     import random; pg.fill("#a-email", f"flux{random.randint(1,99999)}@exemple.fr"); pg.fill("#a-pw", "motdepasse1"); pg.click("button[type=submit]")
+    expect(pg.locator("#a-terms-err")).to_contain_text("conditions"); pg.check("#a-terms"); pg.click("button[type=submit]")
     expect(pg.locator("h1")).to_have_text("Ton CV")
     pg.set_input_files("#cv", "/tmp/candipilot_cv.pdf")
     expect(pg.locator("h1")).to_have_text("Tes coordonnées")

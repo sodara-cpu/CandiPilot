@@ -4,6 +4,7 @@
 
 const $app = document.getElementById("app");
 const S = { me: null, apps: [], dash: null };
+let LANG = "fr";
 const UI = { appQuery: "", appGroup: "all", appSort: "recent", offerQuery: "", offerGroup: "good", offerSort: "score" };
 
 // ================================================================ outils
@@ -283,7 +284,7 @@ function authFrame(mode, inner) {
           <li>${icon("eye")}<p><b>Tout est visible</b><span>Chaque offre retenue est expliquée, chaque envoi a sa preuve.</span></p></li>
           <li>${icon("sliders")}<p><b>Tu décides du rythme</b><span>Validation de chaque envoi ou envoi automatique, limite par jour, pause.</span></p></li>
         </ul></div>
-      <p class="caption">Tu peux supprimer ton compte et toutes tes données à tout moment.</p>
+      <p class="caption">Tu peux supprimer ton compte et toutes tes données à tout moment.<br>${legalLinks()}</p>
     </aside>
     <main class="auth-main" id="contenu"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a><div class="auth-body">${inner}</div></main></div>`;
 }
@@ -327,6 +328,8 @@ function viewAuth(mode) {
       ${emailField(lastEmail())}
       ${pwField({ auto: signup ? "new-password" : "current-password", hint: signup ? "8 caractères au moins." : "",
         extra: signup ? "" : `<a class="caption" href="#/mot-de-passe-oublie" data-forgot>Mot de passe oublié ?</a>` })}
+      ${signup ? `<div class="field"><label class="terms"><input type="checkbox" id="a-terms" name="terms" aria-describedby="a-terms-err">
+        <span>J'accepte les <a href="#/conditions" target="_blank">conditions d'utilisation</a> et j'ai lu la <a href="#/confidentialite" target="_blank">politique de confidentialité</a>.</span></label><span class="err" id="a-terms-err"></span></div>` : ""}
       <p class="form-error" id="a-err" role="alert"></p>
       <button class="btn lg" type="submit">${signup ? "Créer mon compte" : "Me connecter"}</button>
       <p class="caption">${signup ? 'Déjà un compte ? <a href="#/connexion">Me connecter</a>' : 'Pas encore de compte ? <a href="#/inscription">Créer un compte</a>'}</p>
@@ -337,10 +340,14 @@ function viewAuth(mode) {
   f.addEventListener("submit", (e) => {
     e.preventDefault();
     document.getElementById("a-err").textContent = "";
-    if (!checkFields([[f.email, validEmail(f.email.value) ? "" : "Saisis une adresse e-mail valide."], [f.password, pwMsg(f.password.value)]])) return;
+    const checks = [[f.email, validEmail(f.email.value) ? "" : "Saisis une adresse e-mail valide."], [f.password, pwMsg(f.password.value)]];
+    if (signup) checks.push([f.terms, f.terms.checked ? "" : "Accepte les conditions d'utilisation pour créer ton compte."]);
+    if (!checkFields(checks)) return;
     busy(f.querySelector("button[type=submit]"), async () => {
       try {
-        await api(signup ? "/api/auth/signup" : "/api/auth/login", { method: "POST", body: { email: f.email.value.trim(), password: f.password.value } });
+        await api(signup ? "/api/auth/signup" : "/api/auth/login", { method: "POST", body: signup
+          ? { email: f.email.value.trim(), password: f.password.value, accept_terms: true, lang: LANG }
+          : { email: f.email.value.trim(), password: f.password.value } });
         keepEmail("");
         await load();
         go(onboarded() ? "accueil" : "demarrer");
@@ -352,6 +359,59 @@ function viewAuth(mode) {
   });
   (f.email.value ? f.password : f.email).focus();
 }
+
+// ================================================================ pages légales, confirmation d'adresse
+const LEGAL_PAGES = [["mentions-legales", "Mentions légales"], ["confidentialite", "Confidentialité"], ["conditions", "Conditions d'utilisation"]];
+const legalLinks = (sep = ", ") => LEGAL_PAGES.map(([k, l]) => `<a href="#/${k}">${l}</a>`).join(sep);
+function loadScript(src) {
+  return new Promise((ok, ko) => { const el = document.createElement("script"); el.src = src; el.onload = ok; el.onerror = ko; document.head.append(el); });
+}
+async function viewLegal(key) {
+  if (!window.LEGAL) { try { await loadScript("/assets/legal.js"); } catch { toast("Page indisponible pour le moment.", "error"); return; } }
+  const L = window.LEGAL, page = (L[LANG] || L.fr)[key];
+  document.title = `${page.title} | CandiPilot`;
+  $app.innerHTML = `<div class="legal-page">
+    <header class="legal-head"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a>
+      <a class="btn text" href="${S.me ? "#/accueil" : "/"}">${icon("arrow-left", "ico-s")}${S.me ? "Retour à mon espace" : "Retour à l'accueil"}</a></header>
+    <main id="contenu" class="legal" translate="no"><h1>${page.title}</h1><p class="caption">Mise à jour : ${L.updated[LANG] || L.updated.fr}</p>${page.html}</main>
+    <footer class="legal-foot"><nav aria-label="Documents légaux">${LEGAL_PAGES.map(([k, l]) => `<a href="#/${k}" ${k === key ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</nav></footer></div>`;
+  window.scrollTo(0, 0);
+}
+async function viewVerify(token) {
+  history.replaceState(null, "", "#/verifier");
+  authFrame("verify", `<div class="stack" aria-busy="true"><span class="sk" style="width:60%;height:28px"></span></div>`);
+  const box = $app.querySelector(".auth-body");
+  let session = false;
+  try { session = (await (await fetch("/api/auth/session", { credentials: "same-origin" })).json()).authenticated; } catch { /* hors ligne */ }
+  try {
+    const r = await api("/api/auth/verify", { method: "POST", body: { token: token || "" } });
+    box.innerHTML = `<div class="stack" id="auth"><span class="tile green" aria-hidden="true">${icon("check")}</span><h1>Adresse confirmée</h1>
+      <p class="muted"><b>${esc(r.email)}</b> est bien la tienne : les alertes et les liens de mot de passe arriveront ici.</p>
+      <div><a class="btn lg" href="${session ? "#/accueil" : "#/connexion"}">${session ? "Ouvrir mon espace" : "Me connecter"}</a></div></div>`;
+    if (S.me) S.me.email_verified = true;
+  } catch (x) {
+    box.innerHTML = `<div class="stack" id="auth"><span class="tile amber" aria-hidden="true">${icon("clock")}</span><h1>Ce lien n'est plus valable</h1>
+      <p class="muted">${esc(x.message)}</p><div><a class="btn lg" href="${session ? "#/reglages/donnees" : "#/connexion"}">${session ? "Renvoyer un lien" : "Me connecter"}</a></div></div>`;
+  }
+}
+function verifyNotice() {
+  if (!S.me?.mail_enabled || S.me.email_verified) return "";
+  return `<div class="notice info"><span class="tile blue" aria-hidden="true">${icon("send")}</span><div><b>Confirme ton adresse e-mail</b>
+    <p class="muted">Un lien a été envoyé à ${esc(S.me.email)}. Il garantit que tes alertes et tes liens de mot de passe arrivent au bon endroit.</p>
+    <div class="row"><button class="btn secondary" type="button" data-resend-verify>Renvoyer le lien</button></div></div></div>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-resend-verify]");
+  if (!b) return;
+  busy(b, async () => {
+    try {
+      const r = await api("/api/auth/verify/resend", { method: "POST" });
+      if (r.verified) { S.me.email_verified = true; toast("Ton adresse est déjà confirmée."); render(); }
+      else toast(`Lien envoyé à ${S.me.email}.`);
+    } catch (x) { toast(x.message, "error"); }
+  });
+});
+AUTH_HEAD.verify = "Une adresse confirmée, ce sont des alertes qui arrivent au bon endroit.";
 
 function viewForgot() {
   authFrame("oubli", `<form id="auth" class="stack" novalidate>
@@ -928,6 +988,7 @@ function viewHome() {
     : S.dash.unscored && !run.length ? "Les offres trouvées sont en cours d'analyse. Seules celles qui atteignent ton niveau d'exigence deviennent des candidatures."
     : "Tout avance sans toi. Tu seras prévenu par e-mail si un site te demande quelque chose.";
   const notices = [];
+  if (verifyNotice()) notices.push(verifyNotice());
   if (S.dash.brain_issue) notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon("alert")}</span><div><b>L'analyse des offres est en pause</b><p class="muted">${esc(S.dash.brain_issue)} ${S.dash.unscored ? `${plural(S.dash.unscored, "offre trouvée attend", "offres trouvées attendent")} et ` : "Les offres "}seront analysées automatiquement dès que le service répond de nouveau.</p></div></div>`);
   else if (S.dash.unscored) notices.push(`<div class="notice info"><span class="tile blue" aria-hidden="true">${icon("search")}</span><div><b>Analyse en cours</b><p class="muted">${plural(S.dash.unscored, "offre trouvée est", "offres trouvées sont")} en cours d'analyse. Les plus pertinentes apparaîtront ici.</p></div></div>`);
   const alreadyRunning = S.apps.some((x) => ["applying", "submitted", "uncertain", "prefilled"].includes(x.status));
@@ -1387,6 +1448,8 @@ async function viewSettings(tab = "profil") {
       ${docs.length ? `<ul class="doc-list">${docs.map(docRow).join("")}</ul>` : `<p class="caption">Aucun document pour l'instant. Commence par <a href="#/reglages/profil">ajouter ton CV</a>.</p>`}</section>`,
     donnees: () => `<section class="section"><div class="section-head"><h2>Adresse de connexion</h2></div>
         <form id="f-email" class="panel panel-pad stack" novalidate><p class="muted">Tu te connectes avec <b>${esc(S.me.email)}</b>. Les alertes et les liens de mot de passe arrivent à cette adresse.</p>
+          ${S.me.mail_enabled ? (S.me.email_verified ? `<p class="status sent" style="align-self:start">Adresse confirmée</p>`
+            : `<div class="row"><span class="status you">Adresse à confirmer</span><button class="btn text" type="button" data-resend-verify>Renvoyer le lien de confirmation</button></div>`) : ""}
           <div class="grid-2"><div class="field"><label class="label" for="ce-email">Nouvelle adresse</label><input id="ce-email" name="email" type="email" autocomplete="email" required aria-describedby="ce-email-err"><span class="err" id="ce-email-err"></span></div>
             ${pwField({ id: "ce-pw", label: "Mot de passe actuel" })}</div>
           <p class="form-error" role="alert"></p><div><button class="btn secondary">Changer d'adresse</button></div></form></section>
@@ -1403,6 +1466,7 @@ async function viewSettings(tab = "profil") {
         <li>${icon("list")}<p><b>Tes candidatures</b><span>Les offres analysées, les décisions prises, les preuves d'envoi et l'historique.</span></p></li>
         <li class="no">${icon("x")}<p><b>Jamais tes mots de passe des sites d'emploi</b><span>Tu les saisis toi-même sur chaque site.</span></p></li></ul>
         <div class="row"><a class="btn secondary" href="/api/me/export" download>${icon("download")}Télécharger mes données</a><span class="caption">Un fichier JSON avec ton profil, tes offres, tes candidatures et leur historique.</span></div></div></section>
+      <section class="section"><div class="section-head"><h2>Documents légaux</h2></div><div class="panel panel-pad"><p class="legal-inline">${legalLinks(" ")}</p></div></section>
       <section class="section"><div class="section-head"><h2>Session</h2></div><div class="panel panel-pad spread"><p>Connecté avec <b>${esc(S.me.email)}</b></p><button class="btn secondary" type="button" data-logout>${icon("logout")}Se déconnecter</button></div></section>
       <section class="section"><div class="section-head"><h2>Supprimer mon compte</h2></div><div class="panel panel-pad stack"><p class="muted">Efface définitivement ton profil, tes documents, tes offres et l'historique de tes candidatures.</p>
         <div><button class="btn danger" type="button" id="delete">Supprimer mon compte</button></div></div></section>`,
@@ -1456,7 +1520,12 @@ async function viewSettings(tab = "profil") {
     const email = fe.email.value.trim();
     if (!checkFields([[fe.email, !validEmail(email) ? "Saisis une adresse e-mail valide." : email.toLowerCase() === S.me.email ? "C'est déjà ton adresse de connexion." : ""], [fe.password, fe.password.value ? "" : "Saisis ton mot de passe actuel."]])) return;
     busy(fe.querySelector("button:not([type=button])"), async () => {
-      try { await api("/api/auth/email", { method: "POST", body: { email, password: fe.password.value } }); S.me = await api("/api/me"); toast("Adresse de connexion modifiée."); viewSettings("donnees"); }
+      try {
+        const r = await api("/api/auth/email", { method: "POST", body: { email, password: fe.password.value } });
+        S.me = await api("/api/me");
+        toast(r.verification_sent ? `Adresse modifiée. Confirme-la avec le lien envoyé à ${email}.` : "Adresse de connexion modifiée.");
+        viewSettings("donnees");
+      }
       catch (x) { fieldError(fe, x.message); }
     });
   });
@@ -1528,8 +1597,10 @@ function showApp(on) {
   if (on && landing?.isConnected) landing.remove();          // une seule zone principale dans la page
   $app.hidden = !on;
 }
+const BASE_TITLE = document.title;
 async function render() {
   const hash = location.hash;
+  document.title = BASE_TITLE;
   if (!hash.startsWith("#/")) {                                // accueil public et ancres de la page
     if (!landing.isConnected) location.reload();
     return;
@@ -1540,6 +1611,8 @@ async function render() {
   if (route === "connexion" || route === "inscription") return viewAuth(route);
   if (route === "mot-de-passe-oublie") return viewForgot();
   if (route === "mot-de-passe") return viewReset(arg);
+  if (route === "verifier") return viewVerify(arg);
+  if (LEGAL_PAGES.some(([k]) => k === route)) return viewLegal(route);
   if (!S.me) {
     $app.innerHTML = skeleton();
     try { await load(); S.fresh = hash; } catch { return; }
