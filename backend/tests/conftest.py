@@ -42,8 +42,9 @@ def sent(monkeypatch):
 
 @pytest.fixture
 def client():
-    from candipilot.security import login_limiter
+    from candipilot.security import login_limiter, reset_limiter
     login_limiter.hits.clear()   # chaque test part d'un compteur anti-force brute vierge
+    reset_limiter.hits.clear()
     with TestClient(app) as c:
         c.headers["X-CandiPilot"] = "1"
         yield c

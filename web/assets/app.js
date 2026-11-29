@@ -266,12 +266,18 @@ function bindPilot() {
 }
 
 // ================================================================ connexion et inscription
-function viewAuth(mode) {
-  const signup = mode === "inscription";
+// ================================================================ compte : connexion, création, mot de passe oublié
+const AUTH_HEAD = {
+  inscription: "Quelques minutes de réglage, puis tes candidatures avancent.",
+  connexion: "Content de te revoir.",
+  oubli: "Pas de panique : un lien suffit pour choisir un nouveau mot de passe.",
+  reset: "Choisis un nouveau mot de passe, puis tu reprends là où tu en étais.",
+};
+function authFrame(mode, inner) {
   $app.innerHTML = `<div class="auth">
     <aside class="auth-aside">
       <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a>
-      <div class="stack-l"><h2>${signup ? "Quelques minutes de réglage, puis tes candidatures avancent." : "Content de te revoir."}</h2>
+      <div class="stack-l"><h2>${AUTH_HEAD[mode]}</h2>
         <ul class="facts-list">
           <li>${icon("shield")}<p><b>Ton mot de passe reste à toi</b><span>Celui des sites d'emploi n'est jamais saisi ni enregistré par CandiPilot.</span></p></li>
           <li>${icon("eye")}<p><b>Tout est visible</b><span>Chaque offre retenue est expliquée, chaque envoi a sa preuve.</span></p></li>
@@ -279,49 +285,148 @@ function viewAuth(mode) {
         </ul></div>
       <p class="caption">Tu peux supprimer ton compte et toutes tes données à tout moment.</p>
     </aside>
-    <main class="auth-main" id="contenu">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a>
-      <form id="auth" class="stack" novalidate>
-        <div><h1>${signup ? "Créer ton compte" : "Connexion"}</h1>
-          <p class="muted" style="margin-top:6px">${signup ? "Ton e-mail sert à te connecter et à recevoir les alertes." : "Avec l'e-mail de ton compte CandiPilot."}</p></div>
-        <div class="field"><label class="label" for="a-email">E-mail</label>
-          <input id="a-email" type="email" name="email" autocomplete="email" required aria-describedby="a-email-err"><span class="err" id="a-email-err"></span></div>
-        <div class="field"><label class="label" for="a-pw">Mot de passe</label>
-          <div style="position:relative"><input id="a-pw" type="password" name="password" autocomplete="${signup ? "new-password" : "current-password"}" minlength="8" required aria-describedby="a-pw-hint a-pw-err" style="padding-right:48px">
-            <button type="button" class="icon-btn" id="a-show" aria-label="Afficher le mot de passe" aria-pressed="false" style="position:absolute;right:0;top:0">${icon("eye")}</button></div>
-          <span class="hint" id="a-pw-hint">${signup ? "8 caractères au moins." : ""}</span><span class="err" id="a-pw-err"></span></div>
-        <p class="form-error" id="a-err" role="alert"></p>
-        <button class="btn lg" type="submit">${signup ? "Créer mon compte" : "Me connecter"}</button>
-        <p class="caption">${signup ? 'Déjà un compte ? <a href="#/connexion">Me connecter</a>' : 'Pas encore de compte ? <a href="#/inscription">Créer un compte</a>'}</p>
-      </form>
-    </main></div>`;
-  const f = document.getElementById("auth");
-  document.getElementById("a-show").addEventListener("click", (e) => {
-    const pw = f.password, show = pw.type === "password";
+    <main class="auth-main" id="contenu"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a><div class="auth-body">${inner}</div></main></div>`;
+}
+const emailField = (value = "") => `<div class="field"><label class="label" for="a-email">E-mail</label>
+  <input id="a-email" type="email" name="email" autocomplete="email" required aria-describedby="a-email-err" value="${esc(value)}"><span class="err" id="a-email-err"></span></div>`;
+function pwField({ id = "a-pw", name = "password", label = "Mot de passe", auto = "current-password", hint = "", extra = "" } = {}) {
+  const lab = `<label class="label" for="${id}">${label}</label>`;
+  return `<div class="field">${extra ? `<div class="spread">${lab}${extra}</div>` : lab}
+    <div class="pw-wrap"><input id="${id}" type="password" name="${name}" autocomplete="${auto}" minlength="8" required aria-describedby="${id}-hint ${id}-err">
+      <button type="button" class="icon-btn" data-show="${id}" aria-label="Afficher le mot de passe" aria-pressed="false">${icon("eye")}</button></div>
+    <span class="hint" id="${id}-hint">${hint}</span><span class="err" id="${id}-err"></span></div>`;
+}
+function bindShowPw(root = $app) {
+  root.querySelectorAll("[data-show]").forEach((b) => b.addEventListener("click", () => {
+    const pw = document.getElementById(b.dataset.show), show = pw.type === "password";
     pw.type = show ? "text" : "password";
-    e.currentTarget.setAttribute("aria-pressed", String(show));
-    e.currentTarget.setAttribute("aria-label", show ? "Masquer le mot de passe" : "Afficher le mot de passe");
-  });
-  const check = () => {
-    let ok = true;
-    const set = (el, errId, msg) => { el.setAttribute("aria-invalid", msg ? "true" : "false"); document.getElementById(errId).textContent = msg; if (msg) ok = false; };
-    set(f.email, "a-email-err", /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email.value.trim()) ? "" : "Saisis une adresse e-mail valide.");
-    set(f.password, "a-pw-err", f.password.value.length >= 8 ? "" : "Le mot de passe doit contenir 8 caractères au moins.");
-    return ok;
-  };
+    b.setAttribute("aria-pressed", String(show));
+    b.setAttribute("aria-label", show ? "Masquer le mot de passe" : "Afficher le mot de passe");
+  }));
+}
+const validEmail = (v) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.trim());
+function checkFields(pairs) {
+  let ok = true;
+  for (const [el, msg] of pairs) {
+    el.setAttribute("aria-invalid", msg ? "true" : "false");
+    document.getElementById(`${el.id}-err`).textContent = msg;
+    if (msg) ok = false;
+  }
+  if (!ok) pairs.find(([, m]) => m)[0].focus();
+  return ok;
+}
+const pwMsg = (v) => v.length >= 8 ? "" : "Le mot de passe doit contenir 8 caractères au moins.";
+const lastEmail = () => { try { return sessionStorage.getItem("cp-email") || ""; } catch { return ""; } };
+const keepEmail = (v) => { try { sessionStorage.setItem("cp-email", v); } catch { /* navigation privée */ } };
+
+function viewAuth(mode) {
+  const signup = mode === "inscription";
+  authFrame(mode, `<form id="auth" class="stack" novalidate>
+      <div><h1>${signup ? "Créer ton compte" : "Connexion"}</h1>
+        <p class="muted" style="margin-top:6px">${signup ? "Ton e-mail sert à te connecter et à recevoir les alertes." : "Avec l'e-mail de ton compte CandiPilot."}</p></div>
+      ${emailField(lastEmail())}
+      ${pwField({ auto: signup ? "new-password" : "current-password", hint: signup ? "8 caractères au moins." : "",
+        extra: signup ? "" : `<a class="caption" href="#/mot-de-passe-oublie" data-forgot>Mot de passe oublié ?</a>` })}
+      <p class="form-error" id="a-err" role="alert"></p>
+      <button class="btn lg" type="submit">${signup ? "Créer mon compte" : "Me connecter"}</button>
+      <p class="caption">${signup ? 'Déjà un compte ? <a href="#/connexion">Me connecter</a>' : 'Pas encore de compte ? <a href="#/inscription">Créer un compte</a>'}</p>
+    </form>`);
+  const f = document.getElementById("auth");
+  bindShowPw();
+  f.querySelector("[data-forgot]")?.addEventListener("click", () => keepEmail(f.email.value.trim()));
   f.addEventListener("submit", (e) => {
     e.preventDefault();
     document.getElementById("a-err").textContent = "";
-    if (!check()) { f.querySelector("[aria-invalid=true]").focus(); return; }
+    if (!checkFields([[f.email, validEmail(f.email.value) ? "" : "Saisis une adresse e-mail valide."], [f.password, pwMsg(f.password.value)]])) return;
     busy(f.querySelector("button[type=submit]"), async () => {
       try {
         await api(signup ? "/api/auth/signup" : "/api/auth/login", { method: "POST", body: { email: f.email.value.trim(), password: f.password.value } });
+        keepEmail("");
         await load();
         go(onboarded() ? "accueil" : "demarrer");
+      } catch (x) {
+        document.getElementById("a-err").innerHTML = esc(x.message) + (!signup && /incorrect/.test(x.message) ? ` <a href="#/mot-de-passe-oublie">Recevoir un lien pour le changer</a>` : "");
+        keepEmail(f.email.value.trim());
+      }
+    });
+  });
+  (f.email.value ? f.password : f.email).focus();
+}
+
+function viewForgot() {
+  authFrame("oubli", `<form id="auth" class="stack" novalidate>
+      <div><h1>Mot de passe oublié</h1>
+        <p class="muted" style="margin-top:6px">Saisis l'e-mail de ton compte : tu reçois un lien pour choisir un nouveau mot de passe. Il est valable 1 heure.</p></div>
+      ${emailField(lastEmail())}
+      <p class="form-error" id="a-err" role="alert"></p>
+      <button class="btn lg" type="submit">Recevoir le lien</button>
+      <p class="caption"><a href="#/connexion">Retour à la connexion</a></p>
+    </form>`);
+  const f = document.getElementById("auth");
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!checkFields([[f.email, validEmail(f.email.value) ? "" : "Saisis une adresse e-mail valide."]])) return;
+    const email = f.email.value.trim();
+    busy(f.querySelector("button[type=submit]"), async () => {
+      try {
+        const r = await api("/api/auth/forgot", { method: "POST", body: { email } });
+        keepEmail(email);
+        if (r.mail === false) {
+          document.getElementById("a-err").textContent = "L'envoi d'e-mails n'est pas encore activé sur CandiPilot : le lien ne peut pas partir. Écris au support pour récupérer ton accès.";
+          return;
+        }
+        f.outerHTML = `<div class="stack" id="auth" tabindex="-1"><span class="tile green" aria-hidden="true">${icon("send")}</span>
+          <h1>Regarde ta boîte mail</h1>
+          <p class="muted">Si un compte existe pour <b>${esc(email)}</b>, un lien vient de partir. Il est valable 1 heure et ne sert qu'une fois.</p>
+          <p class="caption">Rien reçu après quelques minutes ? Vérifie les courriers indésirables, puis <button type="button" class="btn text inline" id="again">renvoie le lien</button>.</p>
+          <p class="caption"><a href="#/connexion">Retour à la connexion</a></p></div>`;
+        const done = document.getElementById("auth"); done.focus();
+        document.getElementById("again").addEventListener("click", () => viewForgot());
       } catch (x) { document.getElementById("a-err").textContent = x.message; }
     });
   });
   f.email.focus();
+}
+
+async function viewReset(token) {
+  // Le jeton ne reste pas dans l'historique du navigateur.
+  history.replaceState(null, "", "#/mot-de-passe");
+  if (!token) { token = UI.resetToken; } else { UI.resetToken = token; }
+  authFrame("reset", `<div class="stack" aria-busy="true"><span class="sk" style="width:60%;height:28px"></span><span class="sk" style="width:90%;height:14px"></span></div>`);
+  let chk = { valid: false };
+  try { if (token) chk = await api("/api/auth/reset/check", { method: "POST", body: { token } }); } catch { /* traité comme lien invalide */ }
+  const main = $app.querySelector(".auth-body");
+  if (!chk.valid) {
+    main.innerHTML = `<div class="stack" id="auth"><span class="tile amber" aria-hidden="true">${icon("clock")}</span><h1>Ce lien n'est plus valable</h1>
+      <p class="muted">Un lien de réinitialisation dure 1 heure et ne sert qu'une fois. Demande un nouveau lien : il arrive en quelques secondes.</p>
+      <div><a class="btn lg" href="#/mot-de-passe-oublie">Demander un nouveau lien</a></div><p class="caption"><a href="#/connexion">Retour à la connexion</a></p></div>`;
+    return;
+  }
+  main.innerHTML = `<form id="auth" class="stack" novalidate>
+      <div><h1>Nouveau mot de passe</h1><p class="muted" style="margin-top:6px">Pour le compte <b>${esc(chk.email)}</b>.</p></div>
+      ${pwField({ id: "a-pw", auto: "new-password", label: "Nouveau mot de passe", hint: "8 caractères au moins." })}
+      ${pwField({ id: "a-pw2", name: "password2", auto: "new-password", label: "Confirme-le" })}
+      <p class="form-error" id="a-err" role="alert"></p>
+      <button class="btn lg" type="submit">Enregistrer et me connecter</button>
+      <p class="caption">Les autres navigateurs connectés à ton compte seront déconnectés.</p>
+    </form>`;
+  const f = document.getElementById("auth");
+  bindShowPw(main);
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    document.getElementById("a-err").textContent = "";
+    if (!checkFields([[f.password, pwMsg(f.password.value)], [f.password2, f.password2.value === f.password.value ? "" : "Les deux mots de passe ne sont pas identiques."]])) return;
+    busy(f.querySelector("button[type=submit]"), async () => {
+      try {
+        await api("/api/auth/reset", { method: "POST", body: { token, password: f.password.value } });
+        UI.resetToken = null; keepEmail("");
+        await load();
+        toast("Mot de passe changé. Tu es connecté.");
+        go(onboarded() ? "accueil" : "demarrer");
+      } catch (x) { document.getElementById("a-err").innerHTML = `${esc(x.message)} <a href="#/mot-de-passe-oublie">Nouveau lien</a>`; }
+    });
+  });
+  f.password.focus();
 }
 
 // ================================================================ champs intelligents
@@ -1034,6 +1139,21 @@ async function viewApp(id) {
 }
 
 // ================================================================ offres
+// Retirer une offre : elle disparaît de la liste (et sa candidature non envoyée) et ne revient pas aux recherches suivantes.
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-remove-offer]");
+  if (!b) return;
+  if (!(await confirmDialog({ title: "Retirer cette offre ?", body: `${b.dataset.label}. Elle disparaît de tes offres, sa candidature non envoyée et ses documents sont effacés, et les prochaines recherches ne la proposeront plus.`, confirm: "Retirer l'offre", danger: true }))) return;
+  busy(b, async () => {
+    try {
+      await api(`/api/offers/${b.dataset.removeOffer}`, { method: "DELETE" });
+      const wasPicked = UI.picked?.delete(Number(b.dataset.removeOffer));
+      b.closest("li")?.remove();
+      toast("Offre retirée.");
+      if (wasPicked) render(); else load().catch(() => {});
+    } catch (x) { toast(x.message, "error"); }
+  });
+});
 async function viewOffers() {
   $app.innerHTML = shell("offres", `<div class="stack-l" aria-busy="true"><span class="sk" style="width:160px;height:30px"></span><div class="panel panel-pad stack"><span class="sk" style="width:70%;height:14px"></span><span class="sk" style="width:50%;height:14px"></span></div></div>`);
   bindShell();
@@ -1085,7 +1205,8 @@ async function viewOffers() {
         ${(r.gaps || []).length ? `<ul class="reasons gaps">${r.gaps.map((x) => `<li>${icon("alert")}<span>${esc(x)}</span></li>`).join("")}</ul>` : ""}
         ${!(r.reasons || []).length && !(r.gaps || []).length ? `<p class="caption">${o.score === null ? "Analyse en attente." : esc(why || "Pas de détail d'analyse.")}</p>` : ""}
         <div class="row"><a class="btn secondary" href="${esc(o.url)}" target="_blank" rel="noopener">Ouvrir l'annonce ${icon("external", "ico-s")}</a>
-          ${a ? `<a class="btn" href="#/candidatures/${a.id}">Voir la candidature</a>` : ""}</div></div></details></li>`;
+          ${a ? `<a class="btn" href="#/candidatures/${a.id}">Voir la candidature</a>` : ""}
+          ${!a || !["submitted", "uncertain", "applying"].includes(a.status) ? `<button class="btn text" type="button" data-remove-offer="${o.id}" data-label="${esc(o.company)}, ${esc(o.title)}">Retirer l'offre</button>` : ""}</div></div></details></li>`;
   };
   const fmt = (n) => n.toLocaleString("fr-FR");
   const PAGE = 30;
@@ -1197,16 +1318,34 @@ async function viewOffers() {
 }
 
 // ================================================================ réglages
-const TABS = [["profil", "Profil et CV"], ["recherche", "Recherche"], ["autorisations", "Autorisations"], ["reponses", "Réponses mémorisées"], ["extension", "Extension"], ["suivi", "Suivi Google Sheet"], ["donnees", "Données et compte"]];
+const TABS = [["profil", "Profil et CV"], ["recherche", "Recherche"], ["autorisations", "Autorisations"], ["reponses", "Réponses mémorisées"], ["extension", "Extension"], ["suivi", "Suivi Google Sheet"], ["documents", "Documents"], ["donnees", "Compte et sécurité"]];
 const SITE_LEVELS = [["auto", "Envoi automatique"], ["prefill", "Rempli, envoyé par moi"], ["forbidden", "Ne jamais postuler"]];
 const qaRow = (q, a, i) => `<div class="qa"><label class="sr-only" for="q-${i}">Question</label><input id="q-${i}" type="text" value="${esc(q)}" placeholder="Question, ex. Prétentions salariales" data-suggest="questions">
   <label class="sr-only" for="r-${i}">Réponse</label><input id="r-${i}" type="text" value="${esc(a)}" placeholder="Ta réponse"><button type="button" class="icon-btn" data-rm aria-label="Retirer cette réponse">${icon("x")}</button></div>`;
+
+const DOC_KIND = { cv: "CV de référence", tailored_cv: "CV adapté", letter: "Lettre de motivation", proof: "Preuve d'envoi" };
+const kb = (n) => n > 1e6 ? `${(n / 1e6).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Mo` : `${Math.max(1, Math.round(n / 1e3))} ko`;
+function docRow(d) {
+  const ico = d.kind === "proof" ? "eye" : "file";
+  return `<li class="doc-row"><span class="tile ${d.kind === "cv" ? "" : d.kind === "proof" ? "green" : "blue"}" aria-hidden="true">${icon(ico, "ico-s")}</span>
+    <span class="doc-main"><a href="/api/documents/${d.id}" target="_blank" rel="noopener"><b>${DOC_KIND[d.kind] || "Document"}</b>${d.company ? ` : ${esc(d.company)}` : ""}</a>
+      <span class="caption">${d.title ? `${esc(d.title)}, ` : ""}${esc(when(d.created_at))}, ${kb(d.size)}</span></span>
+    ${d.application_id ? `<a class="btn text" href="#/candidatures/${d.application_id}">Candidature</a>` : d.kind === "cv" ? `<a class="btn text" href="#/reglages/profil">Remplacer</a>` : ""}</li>`;
+}
+function sessRow(x) {
+  const name = x.kind === "extension" ? "Extension Chrome" : x.current ? "Ce navigateur" : "Autre navigateur";
+  return `<li class="sess-row"><span class="tile ${x.current ? "green" : ""}" aria-hidden="true">${icon(x.kind === "extension" ? "plug" : "user", "ico-s")}</span>
+    <span class="doc-main"><b>${name}</b><span class="caption">Connecté ${esc(when(x.created_at))}, dernière activité ${esc(when(x.last_seen))}</span></span>
+    ${x.current ? `<span class="status sent">Session actuelle</span>` : `<button type="button" class="btn text" data-sess="${x.id}" data-sess-kind="${x.kind}">${x.kind === "extension" ? "Déconnecter l'extension" : "Déconnecter"}</button>`}</li>`;
+}
 
 async function viewSettings(tab = "profil") {
   if (tab === "sites") tab = "autorisations";
   if (!TABS.some(([t]) => t === tab)) tab = "profil";
   const sites = tab === "autorisations" ? await api("/api/sites") : [];
   const tr = tab === "suivi" ? await api("/api/tracker/script") : null;
+  const docs = tab === "documents" ? await api("/api/documents") : [];
+  const sess = tab === "donnees" ? await api("/api/auth/sessions") : [];
   const p = S.me.profile;
   const save = (label = "Enregistrer") => `<p class="form-error" role="alert"></p><div><button class="btn">${label}</button></div>`;
   const bodies = {
@@ -1221,9 +1360,10 @@ async function viewSettings(tab = "profil") {
     autorisations: () => `<form id="f" class="stack-l" novalidate>${consentFields()}${save("Enregistrer mes autorisations")}</form>
       <section class="section"><div class="section-head"><h2>Pilote</h2></div>${pilot()}</section>
       <section class="section"><div class="section-head"><h2>Sites</h2></div><p class="muted">Ce que CandiPilot peut faire sur chaque site. Les sites absents de cette liste, comme les pages carrières d'entreprises, sont en envoi automatique.</p>
-        <details class="panel rules" style="overflow:hidden"><summary class="panel-pad spread"><span><b>Règles par site</b><br><span class="caption">${sites.filter((s) => s.level === "auto").length} en envoi automatique, ${sites.filter((s) => s.level === "prefill").length} remplis puis envoyés par toi, ${sites.filter((s) => s.level === "forbidden").length} interdits</span></span><span class="btn text">Afficher</span></summary><table class="table"><thead><tr><th scope="col">Site</th><th scope="col">Règle</th></tr></thead><tbody>
+        <details class="panel rules" style="overflow:hidden"><summary class="panel-pad spread"><span><b>Règles par site</b><br><span class="caption">${sites.filter((s) => s.level === "auto").length} en envoi automatique, ${sites.filter((s) => s.level === "prefill").length} remplis puis envoyés par toi, ${sites.filter((s) => s.level === "forbidden").length} interdits</span></span><span class="btn text">Afficher</span></summary><table class="table"><thead><tr><th scope="col">Site</th><th scope="col">Règle</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead><tbody>
           ${sites.map((s, i) => `<tr><td>${esc(s.domain)}</td><td><label class="sr-only" for="site-${i}">Règle pour ${esc(s.domain)}</label><select id="site-${i}" data-site="${esc(s.domain)}">
-            ${SITE_LEVELS.map(([v, l]) => `<option value="${v}" ${s.level === v ? "selected" : ""}>${l}</option>`).join("")}</select></td></tr>`).join("")}</tbody></table></details>
+            ${SITE_LEVELS.map(([v, l]) => `<option value="${v}" ${s.level === v ? "selected" : ""}>${l}</option>`).join("")}</select></td>
+            <td>${s.custom ? `<button type="button" class="btn text" data-site-reset="${esc(s.domain)}" aria-label="${s.default ? "Rétablir le réglage par défaut" : "Retirer ta règle"} pour ${esc(s.domain)}">${s.default ? "Rétablir" : "Retirer"}</button>` : ""}</td></tr>`).join("")}</tbody></table></details>
         <form id="site-add" class="row" novalidate><div style="flex:1;min-width:220px"><label class="sr-only" for="site-new">Nouveau site</label><input id="site-new" type="text" name="domain" placeholder="Ajouter un site, ex. jobs.exemple.fr"></div>
           <button class="btn secondary">Ne jamais y postuler</button></form></section>`,
     reponses: () => `<form id="f" class="panel panel-pad stack-l" novalidate><p class="muted">Les réponses données aux questions des formulaires. CandiPilot les réutilise dès qu'une même question revient, au lieu de te la reposer.</p>
@@ -1243,12 +1383,27 @@ async function viewSettings(tab = "profil") {
         <form id="trk" class="stack" novalidate><label for="trk-url">Adresse de l'application web</label>
           <input id="trk-url" name="url" type="url" value="${esc(tr.url || "")}" placeholder="https://script.google.com/macros/s/…/exec">
           <p class="form-error" role="alert"></p><div class="row"><button class="btn">Enregistrer</button></div></form></section>`,
-    donnees: () => `<section class="panel panel-pad stack"><h2>Ce que CandiPilot conserve</h2><ul class="facts-list">
+    documents: () => `<section class="panel panel-pad stack"><h2>Tes documents</h2><p class="muted">Ton CV de référence, les CV adaptés et les lettres préparées pour chaque candidature, ainsi que les captures de confirmation d'envoi.</p>
+      ${docs.length ? `<ul class="doc-list">${docs.map(docRow).join("")}</ul>` : `<p class="caption">Aucun document pour l'instant. Commence par <a href="#/reglages/profil">ajouter ton CV</a>.</p>`}</section>`,
+    donnees: () => `<section class="section"><div class="section-head"><h2>Adresse de connexion</h2></div>
+        <form id="f-email" class="panel panel-pad stack" novalidate><p class="muted">Tu te connectes avec <b>${esc(S.me.email)}</b>. Les alertes et les liens de mot de passe arrivent à cette adresse.</p>
+          <div class="grid-2"><div class="field"><label class="label" for="ce-email">Nouvelle adresse</label><input id="ce-email" name="email" type="email" autocomplete="email" required aria-describedby="ce-email-err"><span class="err" id="ce-email-err"></span></div>
+            ${pwField({ id: "ce-pw", label: "Mot de passe actuel" })}</div>
+          <p class="form-error" role="alert"></p><div><button class="btn secondary">Changer d'adresse</button></div></form></section>
+      <section class="section"><div class="section-head"><h2>Mot de passe</h2></div>
+        <form id="f-pw" class="panel panel-pad stack" novalidate>
+          <div class="grid-2">${pwField({ id: "cp-cur", name: "current", label: "Mot de passe actuel" })}${pwField({ id: "cp-new", name: "new", label: "Nouveau mot de passe", auto: "new-password", hint: "8 caractères au moins." })}</div>
+          <p class="form-error" role="alert"></p><div class="row"><button class="btn secondary">Changer le mot de passe</button><span class="caption">Les autres navigateurs seront déconnectés.</span></div></form></section>
+      <section class="section"><div class="section-head"><h2>Appareils connectés</h2></div>
+        <div class="panel"><ul class="sess-list">${sess.map(sessRow).join("")}</ul>
+          ${sess.filter((x) => x.kind === "web" && !x.current).length ? `<div class="panel-pad" style="border-top:1px solid var(--line)"><button class="btn text" type="button" id="sess-others">Déconnecter tous les autres navigateurs</button></div>` : ""}</div></section>
+      <section class="section"><div class="section-head"><h2>Tes données</h2></div><div class="panel panel-pad stack"><ul class="facts-list"><ul class="facts-list">
         <li>${icon("user")}<p><b>Ton profil</b><span>Coordonnées, e-mail de candidature, critères et réponses mémorisées.</span></p></li>
         <li>${icon("file")}<p><b>Tes documents</b><span>Ton CV de référence, les CV adaptés et les lettres préparées.</span></p></li>
         <li>${icon("list")}<p><b>Tes candidatures</b><span>Les offres analysées, les décisions prises, les preuves d'envoi et l'historique.</span></p></li>
-        <li class="no">${icon("x")}<p><b>Jamais tes mots de passe des sites d'emploi</b><span>Tu les saisis toi-même sur chaque site.</span></p></li></ul></section>
-      <section class="section"><div class="section-head"><h2>Compte</h2></div><div class="panel panel-pad spread"><p>Connecté avec <b>${esc(S.me.email)}</b></p><button class="btn secondary" type="button" data-logout>${icon("logout")}Se déconnecter</button></div></section>
+        <li class="no">${icon("x")}<p><b>Jamais tes mots de passe des sites d'emploi</b><span>Tu les saisis toi-même sur chaque site.</span></p></li></ul>
+        <div class="row"><a class="btn secondary" href="/api/me/export" download>${icon("download")}Télécharger mes données</a><span class="caption">Un fichier JSON avec ton profil, tes offres, tes candidatures et leur historique.</span></div></div></section>
+      <section class="section"><div class="section-head"><h2>Session</h2></div><div class="panel panel-pad spread"><p>Connecté avec <b>${esc(S.me.email)}</b></p><button class="btn secondary" type="button" data-logout>${icon("logout")}Se déconnecter</button></div></section>
       <section class="section"><div class="section-head"><h2>Supprimer mon compte</h2></div><div class="panel panel-pad stack"><p class="muted">Efface définitivement ton profil, tes documents, tes offres et l'historique de tes candidatures.</p>
         <div><button class="btn danger" type="button" id="delete">Supprimer mon compte</button></div></div></section>`,
   };
@@ -1294,6 +1449,46 @@ async function viewSettings(tab = "profil") {
   const lt = document.getElementById("lt");
   lt?.addEventListener("submit", (e) => { e.preventDefault(); saved(lt, () => api("/api/profile", { method: "PUT", body: { letter_template: lt.letter_template.value } })); });
   if (tab === "profil") bindCv(() => { toast("CV remplacé."); viewSettings("profil"); });
+  bindShowPw();
+  const fe = document.getElementById("f-email");
+  fe?.addEventListener("submit", (e) => {
+    e.preventDefault(); fieldError(fe, "");
+    const email = fe.email.value.trim();
+    if (!checkFields([[fe.email, !validEmail(email) ? "Saisis une adresse e-mail valide." : email.toLowerCase() === S.me.email ? "C'est déjà ton adresse de connexion." : ""], [fe.password, fe.password.value ? "" : "Saisis ton mot de passe actuel."]])) return;
+    busy(fe.querySelector("button:not([type=button])"), async () => {
+      try { await api("/api/auth/email", { method: "POST", body: { email, password: fe.password.value } }); S.me = await api("/api/me"); toast("Adresse de connexion modifiée."); viewSettings("donnees"); }
+      catch (x) { fieldError(fe, x.message); }
+    });
+  });
+  const fp = document.getElementById("f-pw");
+  fp?.addEventListener("submit", (e) => {
+    e.preventDefault(); fieldError(fp, "");
+    if (!checkFields([[fp.current, fp.current.value ? "" : "Saisis ton mot de passe actuel."], [fp.new, pwMsg(fp.new.value) || (fp.new.value === fp.current.value ? "Choisis un mot de passe différent de l'actuel." : "")]])) return;
+    busy(fp.querySelector("button:not([type=button])"), async () => {
+      try {
+        const r = await api("/api/auth/password", { method: "POST", body: { current: fp.current.value, new: fp.new.value } });
+        toast(r.signed_out ? `Mot de passe changé. ${plural(r.signed_out, "autre navigateur déconnecté", "autres navigateurs déconnectés")}.` : "Mot de passe changé.");
+        viewSettings("donnees");
+      } catch (x) { fieldError(fp, x.message); }
+    });
+  });
+  $app.querySelectorAll("[data-sess]").forEach((b) => b.addEventListener("click", async () => {
+    const ext = b.dataset.sessKind === "extension";
+    if (!(await confirmDialog(ext ? { title: "Déconnecter l'extension ?", body: "Elle arrête de postuler jusqu'à ce que tu la relies de nouveau depuis Réglages, Extension.", confirm: "Déconnecter l'extension", danger: true }
+      : { title: "Déconnecter ce navigateur ?", body: "Il faudra s'y reconnecter avec ton e-mail et ton mot de passe.", confirm: "Déconnecter" }))) return;
+    busy(b, async () => {
+      try { await api(`/api/auth/sessions/${b.dataset.sess}`, { method: "DELETE" }); toast(ext ? "Extension déconnectée." : "Navigateur déconnecté."); if (ext) S.me = await api("/api/me"); viewSettings("donnees"); }
+      catch (x) { toast(x.message, "error"); }
+    });
+  }));
+  document.getElementById("sess-others")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
+    try { const r = await api("/api/auth/sessions/others", { method: "POST" }); toast(r.signed_out ? `${plural(r.signed_out, "navigateur déconnecté", "navigateurs déconnectés")}.` : "Aucun autre navigateur connecté."); viewSettings("donnees"); }
+    catch (x) { toast(x.message, "error"); }
+  }));
+  $app.querySelectorAll("[data-site-reset]").forEach((b) => b.addEventListener("click", () => busy(b, async () => {
+    try { await api(`/api/sites/${encodeURIComponent(b.dataset.siteReset)}`, { method: "DELETE" }); toast("Règle retirée."); viewSettings("autorisations"); }
+    catch (x) { toast(x.message, "error"); }
+  })));
   document.getElementById("qa-add")?.addEventListener("click", () => {
     document.getElementById("qa-empty")?.remove();
     const box = document.getElementById("qa"); box.insertAdjacentHTML("beforeend", qaRow("", "", Date.now())); bindSmart(box); box.lastElementChild.querySelector("input").focus();
@@ -1343,6 +1538,8 @@ async function render() {
   if (route === "a-faire") route = "accueil";                  // ancienne adresse (liens des e-mails déjà envoyés)
   showApp(true);
   if (route === "connexion" || route === "inscription") return viewAuth(route);
+  if (route === "mot-de-passe-oublie") return viewForgot();
+  if (route === "mot-de-passe") return viewReset(arg);
   if (!S.me) {
     $app.innerHTML = skeleton();
     try { await load(); S.fresh = hash; } catch { return; }

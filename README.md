@@ -78,6 +78,7 @@ Avec `decouverte.json` actif, mettre `CANDIPILOT_INTERNAL_SCHEDULER=0`. Contrat 
 | `ADZUNA_APP_ID/KEY` | source Adzuna | absente (source « non branchée ») |
 | `CANDIPILOT_AGENT_MODE` | `screen` (défaut) ou `text` | défaut |
 | `CANDIPILOT_MODEL_SCREEN` / `_FALLBACK` | modèles du mode écran | défaut (`claude-sonnet-5-5`, puis `claude-opus-5-5`) |
+| `CANDIPILOT_BREVO_API_KEY` + `CANDIPILOT_MAIL_FROM` | e-mails directs (mot de passe oublié, alertes) via Brevo ; l'expéditeur doit être validé dans Brevo | absentes : « mot de passe oublié » indique que l'envoi n'est pas activé |
 | `CANDIPILOT_N8N_PULL` + `CANDIPILOT_HOOKS_SECRET` | notifications par n8n | absentes : notifications dans l'application et l'extension seulement |
 
 Déployer : pousser sur `v2`, puis Render → candipilot-v2 → Manual Deploy → Deploy latest commit (le dépôt est public :

@@ -34,7 +34,9 @@ def _post(url: str, **kw) -> bool:
 
 
 def send(db: Session, user: User, event: str, subject: str, message: str, link: str = "",
-         application_id: int | None = None, **extra) -> list[str]:
+         application_id: int | None = None, account: bool = False, **extra) -> list[str]:
+    """account=True : message de compte (mot de passe…) envoyé à l'adresse de connexion même si les alertes
+    e-mail sont coupées, et dont le lien n'est pas recopié dans le journal (il contient un jeton)."""
     s = get_settings()
     first = user.profile.first_name if user.profile else ""
     payload = {"event": event, "email": user.email, "first_name": first, "subject": subject, "message": message,
@@ -48,7 +50,7 @@ def send(db: Session, user: User, event: str, subject: str, message: str, link: 
         headers = {"X-CandiPilot-Secret": s.hooks_secret} if s.hooks_secret else {}
         if _post(s.n8n_webhook_url, json=payload, headers=headers):
             sent.append("n8n")
-    if not sent and s.brevo_api_key and user.notify_email:
+    if not sent and s.brevo_api_key and (user.notify_email or account):
         html = f"<p>{message}</p>" + (f'<p><a href="{link}">Ouvrir CandiPilot</a></p>' if link else "")
         if _post("https://api.brevo.com/v3/smtp/email", headers={"api-key": s.brevo_api_key},
                  json={"sender": {"email": s.mail_from.split("<")[-1].rstrip(">"), "name": "CandiPilot"},
@@ -59,6 +61,6 @@ def send(db: Session, user: User, event: str, subject: str, message: str, link: 
                  json={"chat_id": user.telegram_chat_id, "text": f"{subject}\n{message}\n{link}".strip()}):
             sent.append("telegram")
     db.add(Event(user_id=user.id, application_id=application_id, kind="notify", message=subject,
-                 data={"event": event, "channels": sent, "text": message[:600], "link": link,
-                       "reason": extra.get("reason", "")}))
+                 data={"event": event, "channels": sent, "text": "" if account else message[:600],
+                       "link": "" if account else link, "reason": extra.get("reason", "")}))
     return sent

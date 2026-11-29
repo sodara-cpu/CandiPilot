@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import secrets
 import time
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict, deque
 
 from fastapi import Depends, Header, HTTPException, Request
@@ -50,10 +51,30 @@ def drop_session(db: Session, token: str) -> None:
         db.delete(s)
 
 
-def _user_from_token(db: Session, token: str, kind: str) -> User | None:
+# Durées de vie côté serveur : une session web inutilisée 30 jours expire ; un lien de réinitialisation vaut 1 heure.
+WEB_IDLE = timedelta(days=30)
+RESET_TTL = timedelta(hours=1)
+
+
+def _aware(d: datetime) -> datetime:
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def find_session(db: Session, token: str, kind: str) -> AuthSession | None:
     if not token:
         return None
     s = db.scalar(select(AuthSession).where(AuthSession.token_hash == _h(token), AuthSession.kind == kind))
+    if not s:
+        return None
+    t = now()
+    if (kind == "web" and t - _aware(s.last_seen) > WEB_IDLE) or (kind == "reset" and t - _aware(s.created_at) > RESET_TTL):
+        db.delete(s)
+        return None
+    return s
+
+
+def _user_from_token(db: Session, token: str, kind: str) -> User | None:
+    s = find_session(db, token, kind)
     if not s:
         return None
     s.last_seen = now()
@@ -104,3 +125,4 @@ class RateLimiter:
 
 
 login_limiter = RateLimiter(10, 600)
+reset_limiter = RateLimiter(5, 900)      # demandes de lien « mot de passe oublié »

@@ -158,6 +158,9 @@ def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> 
     if not prefs.get("jobs"):
         return {"found": 0, "new": 0, "errors": ["Aucun métier ciblé."]}
     known = set(db.scalars(select(Offer.url).where(Offer.user_id == user.id)))
+    gone = [e.data or {} for e in db.scalars(select(Event).where(Event.user_id == user.id, Event.kind == "offer_removed"))]
+    removed = {g.get("fp") for g in gone}          # offres retirées par l'utilisateur : jamais réimportées
+    known |= {g.get("url") for g in gone if g.get("url")}
     stats: list[dict] = []
     postings, errors = discovery.search_all(prefs, get_settings(), sources, search_terms(prefs["jobs"]), known, stats)
     new = 0
@@ -165,7 +168,7 @@ def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> 
         if new >= MAX_NEW_PER_RUN:
             break
         fp = discovery.fingerprint(p)
-        if db.scalar(select(Offer.id).where(Offer.user_id == user.id, Offer.fingerprint == fp)):
+        if fp in removed or db.scalar(select(Offer.id).where(Offer.user_id == user.id, Offer.fingerprint == fp)):
             continue
         o = Offer(user_id=user.id, source=p.source, ref=p.ref, url=p.url, title=p.title[:300], company=p.company[:200],
                   location=p.location[:200], contract=p.contract[:60], remote=p.remote, description=p.description,

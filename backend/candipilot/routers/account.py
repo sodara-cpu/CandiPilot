@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..models import Document, Preferences, Profile, SiteLevel, SiteRule, SubmitMode, User
-from ..security import (COOKIE, current_user, drop_session, hash_password, login_limiter, new_session,
-                        verify_password)
-from ..services import documents, sites
+from ..models import AuthSession, Document, Preferences, Profile, SiteLevel, SiteRule, SubmitMode, User, now
+from ..security import (COOKIE, _h, current_user, drop_session, find_session, hash_password, login_limiter, new_session,
+                        reset_limiter, verify_password)
+from ..services import documents, notify, pipeline, sites
 
 router = APIRouter(prefix="/api", tags=["compte"])
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -57,6 +57,146 @@ def login(body: Credentials, request: Request, response: Response, db: Session =
     return {"id": user.id, "email": user.email}
 
 
+# ---------------------------------------------------------------- mot de passe oublié, sécurité du compte
+def _ip(request: Request) -> str:
+    return request.client.host if request.client else "?"
+
+
+def _password_ok(pw: str) -> None:
+    if not 8 <= len(pw) <= 200:
+        raise HTTPException(422, "Le mot de passe doit contenir 8 caractères au moins.")
+
+
+class ForgotIn(BaseModel):
+    email: str
+
+
+@router.post("/auth/forgot")
+def forgot(body: ForgotIn, request: Request, db: Session = Depends(get_db, scope="function")):
+    """Envoie un lien de réinitialisation valable 1 heure. Réponse identique que le compte existe ou non ;
+    mail=False signale seulement qu'aucun canal d'e-mail n'est configuré sur le serveur."""
+    s = get_settings()
+    if not (s.brevo_api_key or s.n8n_webhook_url or s.n8n_pull):
+        return {"ok": True, "mail": False}
+    email = body.email.strip().lower()
+    reset_limiter.check(_ip(request))
+    reset_limiter.check("mail:" + email)
+    user = db.scalar(select(User).where(User.email == email)) if EMAIL.match(email) else None
+    if user:
+        db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.kind == "reset").delete(synchronize_session=False)
+        token = new_session(db, user, kind="reset")
+        link = f"{get_settings().public_url}/#/mot-de-passe/{token}"
+        sent = notify.send(db, user, "password_reset", "CandiPilot : réinitialiser ton mot de passe",
+                           "Tu as demandé à changer ton mot de passe CandiPilot. Ce lien est valable 1 heure et ne sert "
+                           "qu'une fois. Si tu n'es pas à l'origine de cette demande, ignore ce message : ton mot de passe reste inchangé.",
+                           link, account=True)
+        pipeline.journal(db, user.id, "account", "Lien de réinitialisation demandé", channels=sent)
+    return {"ok": True, "mail": True}
+
+
+class TokenIn(BaseModel):
+    token: str
+
+
+@router.post("/auth/reset/check")
+def reset_check(body: TokenIn, db: Session = Depends(get_db, scope="function")):
+    s = find_session(db, body.token, "reset")
+    if not s:
+        return {"valid": False}
+    email = db.get(User, s.user_id).email
+    name, dom = email.split("@", 1)
+    return {"valid": True, "email": f"{name[:2]}{'•' * max(1, len(name) - 2)}@{dom}"}
+
+
+class ResetIn(BaseModel):
+    token: str
+    password: str
+
+
+@router.post("/auth/reset")
+def reset_password(body: ResetIn, response: Response, db: Session = Depends(get_db, scope="function")):
+    s = find_session(db, body.token, "reset")
+    if not s:
+        raise HTTPException(410, "Ce lien a expiré ou a déjà servi. Demande un nouveau lien.")
+    _password_ok(body.password)
+    user = db.get(User, s.user_id)
+    user.password_hash = hash_password(body.password)
+    # Toutes les sessions web et les liens en cours tombent ; l'extension garde son jeton (révocable dans les réglages).
+    db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.kind.in_(("web", "reset"))).delete(synchronize_session=False)
+    pipeline.journal(db, user.id, "account", "Mot de passe réinitialisé")
+    _set_cookie(response, new_session(db, user))
+    return {"id": user.id, "email": user.email}
+
+
+class PasswordIn(BaseModel):
+    current: str
+    new: str
+
+
+@router.post("/auth/password")
+def change_password(body: PasswordIn, request: Request, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    login_limiter.check(f"pw:{user.id}")
+    if not verify_password(body.current, user.password_hash):
+        raise HTTPException(403, "Mot de passe actuel incorrect.")
+    _password_ok(body.new)
+    user.password_hash = hash_password(body.new)
+    mine = _h(request.cookies.get(COOKIE, ""))
+    gone = db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.kind.in_(("web", "reset")),
+                                        AuthSession.token_hash != mine).delete(synchronize_session=False)
+    pipeline.journal(db, user.id, "account", "Mot de passe modifié")
+    return {"ok": True, "signed_out": gone}
+
+
+class EmailIn(BaseModel):
+    email: str
+    password: str
+
+
+@router.post("/auth/email")
+def change_email(body: EmailIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    login_limiter.check(f"pw:{user.id}")
+    if not verify_password(body.password, user.password_hash):
+        raise HTTPException(403, "Mot de passe incorrect.")
+    email = body.email.strip().lower()
+    if not EMAIL.match(email):
+        raise HTTPException(422, "Adresse e-mail invalide.")
+    if email != user.email and db.scalar(select(User).where(User.email == email)):
+        raise HTTPException(409, "Un compte existe déjà avec cette adresse.")
+    old = user.email
+    if user.profile and user.profile.contact_email in ("", old):
+        user.profile.contact_email = email            # l'e-mail de candidature suivait l'ancienne adresse
+    user.email = email
+    pipeline.journal(db, user.id, "account", "Adresse de connexion modifiée")
+    return {"email": email}
+
+
+@router.get("/auth/sessions")
+def sessions(request: Request, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    mine = _h(request.cookies.get(COOKIE, ""))
+    rows = db.scalars(select(AuthSession).where(AuthSession.user_id == user.id, AuthSession.kind.in_(("web", "extension")))
+                      .order_by(AuthSession.last_seen.desc())).all()
+    return [{"id": r.id, "kind": r.kind, "created_at": r.created_at.isoformat(), "last_seen": r.last_seen.isoformat(),
+             "current": r.token_hash == mine} for r in rows]
+
+
+@router.delete("/auth/sessions/{sid}")
+def end_session(sid: int, request: Request, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    s = db.get(AuthSession, sid)
+    if not s or s.user_id != user.id or s.kind == "reset":
+        raise HTTPException(404, "Session introuvable.")
+    if s.token_hash == _h(request.cookies.get(COOKIE, "")):
+        raise HTTPException(409, "Pour fermer cette session-ci, utilise « Se déconnecter ».")
+    db.delete(s)
+    return {"ok": True}
+
+
+@router.post("/auth/sessions/others")
+def end_other_sessions(request: Request, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    n = db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.kind == "web",
+                                     AuthSession.token_hash != _h(request.cookies.get(COOKIE, ""))).delete(synchronize_session=False)
+    return {"signed_out": n}
+
+
 @router.get("/auth/session")
 def session(request: Request, db: Session = Depends(get_db, scope="function")):
     """Indique si le navigateur a une session ouverte, sans erreur 401 (page d'accueil publique)."""
@@ -82,6 +222,46 @@ def delete_account(response: Response, db: Session = Depends(get_db, scope="func
     db.delete(user)          # cascade : profil, documents, offres, candidatures, journal
     response.delete_cookie(COOKIE, path="/")
     return {"ok": True}
+
+
+@router.get("/me/export")
+def export(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Toutes tes données dans un fichier JSON (portabilité RGPD). Les PDF restent téléchargeables un par un."""
+    from ..models import Application, Event, Offer
+    from .work import _app, _offer
+    data = {"exported_at": now().isoformat(), "account": me(user),
+            "sites": [r for r in sites.registry(db, user.id) if r["custom"]],
+            "documents": [{"id": d.id, "kind": d.kind, "filename": d.filename, "created_at": d.created_at.isoformat()}
+                          for d in db.scalars(select(Document).where(Document.user_id == user.id).order_by(Document.id))],
+            "offers": [_offer(o) for o in db.scalars(select(Offer).where(Offer.user_id == user.id).order_by(Offer.id))],
+            "applications": [{**_app(a), "letter_text": a.letter_text, "proof": a.proof, "error": a.error}
+                             for a in db.scalars(select(Application).where(Application.user_id == user.id).order_by(Application.id))],
+            "history": [{"at": e.created_at.isoformat(), "kind": e.kind, "message": e.message, "application_id": e.application_id}
+                        for e in db.scalars(select(Event).where(Event.user_id == user.id, Event.kind != "notify_read").order_by(Event.id))]}
+    import json
+    return Response(json.dumps(data, ensure_ascii=False, indent=1, default=str), media_type="application/json",
+                    headers={"Content-Disposition": 'attachment; filename="candipilot-mes-donnees.json"'})
+
+
+@router.get("/documents")
+def list_documents(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """CV de référence, CV adaptés, lettres et preuves d'envoi, avec la candidature liée."""
+    from ..models import Application
+    link: dict[int, Application] = {}
+    for a in db.scalars(select(Application).where(Application.user_id == user.id)):
+        for d in (a.tailored_cv_id, a.letter_id, (a.proof or {}).get("screenshot_id")):
+            if d:
+                link[d] = a
+    ref = user.profile.cv_document_id if user.profile else None
+    out = []
+    for d in db.scalars(select(Document).where(Document.user_id == user.id).order_by(Document.id.desc())):
+        if d.kind == "cv" and d.id != ref:
+            continue                                   # anciens CV remplacés : plus utilisés
+        a = link.get(d.id)
+        out.append({"id": d.id, "kind": d.kind, "filename": d.filename, "mime": d.mime, "created_at": d.created_at.isoformat(),
+                    "size": len(d.content or b""), "application_id": a.id if a else None,
+                    "company": a.offer.company if a else "", "title": a.offer.title if a else ""})
+    return out
 
 
 @router.get("/me")
@@ -202,6 +382,17 @@ def put_site(body: SiteIn, db: Session = Depends(get_db, scope="function"), user
     else:
         db.add(SiteRule(user_id=user.id, domain=dom, level=body.level))
     return {"domain": dom, "level": body.level.value}
+
+
+@router.delete("/sites/{domain}")
+def delete_site(domain: str, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Retire ta règle : le site revient à son réglage par défaut (ou à l'envoi automatique s'il n'en a pas)."""
+    rule = db.scalar(select(SiteRule).where(SiteRule.user_id == user.id, SiteRule.domain == domain.lower()))
+    if not rule:
+        raise HTTPException(404, "Aucune règle personnelle pour ce site.")
+    db.delete(rule)
+    db.flush()
+    return next((r for r in sites.registry(db, user.id) if r["domain"] == domain.lower()), {"domain": domain.lower(), "level": "auto", "custom": False})
 
 
 @router.get("/documents/{doc_id}")

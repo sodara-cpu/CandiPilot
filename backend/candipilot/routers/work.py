@@ -165,6 +165,31 @@ def add_offer(body: OfferIn, db: Session = Depends(get_db, scope="function"), us
     return _offer(o)
 
 
+@router.delete("/offers/{offer_id}")
+def delete_offer(offer_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Retire une offre (et sa candidature non envoyée). Elle ne revient pas aux recherches suivantes."""
+    from ..models import Document
+    o = db.get(Offer, offer_id)
+    if not o or o.user_id != user.id:
+        raise HTTPException(404, "Offre introuvable.")
+    a = db.scalar(select(Application).where(Application.offer_id == o.id))
+    if a and a.status in KEEP:
+        raise HTTPException(409, "Cette candidature est déjà partie : elle reste dans ton historique.")
+    if a and a.status == AppStatus.applying:
+        raise HTTPException(409, "Candidature en cours d'envoi : attends qu'elle se termine, puis retire l'offre.")
+    if a:
+        docs = [d for d in (a.tailored_cv_id, a.letter_id, (a.proof or {}).get("screenshot_id")) if d]
+        db.query(Event).filter(Event.application_id == a.id).delete(synchronize_session=False)
+        db.delete(a)
+        db.flush()
+        if docs:
+            db.query(Document).filter(Document.id.in_(docs), Document.user_id == user.id,
+                                      Document.kind.in_(("tailored_cv", "letter", "proof"))).delete(synchronize_session=False)
+    pipeline.journal(db, user.id, "offer_removed", f"Offre retirée : {o.title} ({o.company})", fp=o.fingerprint, url=o.url[:500])
+    db.delete(o)
+    return {"ok": True}
+
+
 @router.get("/applications")
 def applications(status: str = "", db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     q = select(Application).where(Application.user_id == user.id)

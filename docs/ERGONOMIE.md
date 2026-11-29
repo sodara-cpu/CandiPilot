@@ -50,6 +50,12 @@ et un outil de test (`tools/ui/flow.py`). Serveur, extension, API, données, mod
    ouvrir le panneau les marque comme lues (repère `notify_read` dans le journal, aucune colonne ajoutée). S'il ne
    reste que des interventions en attente, un simple point remplace le chiffre. API : `GET /api/notifications`,
    `POST /api/notifications/read`.
+10. **Compte** : mot de passe oublié (lien valable 1 heure, à usage unique, réponse identique que le compte existe
+    ou non, jeton retiré de l'adresse), changement de mot de passe (les autres navigateurs sont déconnectés) et
+    d'adresse de connexion (mot de passe exigé), appareils connectés (déconnecter un navigateur, tous les autres, ou
+    l'extension), téléchargement de toutes ses données (JSON), page Documents, retrait d'une offre (ne revient plus
+    aux recherches), retrait d'une règle de site. Sessions web expirées après 30 jours sans activité. Aucune colonne
+    ajoutée : les liens de réinitialisation sont des sessions de type `reset`.
 
 ## Hors chantier (modèle de données), à décider séparément
 

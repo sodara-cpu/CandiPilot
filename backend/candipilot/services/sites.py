@@ -63,6 +63,6 @@ def registry(db: Session, user_id: int) -> list[dict]:
     out = []
     for d, l in DEFAULTS:
         is_custom = d in custom
-        out.append({"domain": d, "level": custom.pop(d, l).value, "custom": is_custom})
-    out += [{"domain": d, "level": l.value, "custom": True} for d, l in custom.items()]
+        out.append({"domain": d, "level": custom.pop(d, l).value, "custom": is_custom, "default": l.value})
+    out += [{"domain": d, "level": l.value, "custom": True, "default": ""} for d, l in custom.items()]
     return out
