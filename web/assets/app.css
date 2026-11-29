@@ -853,3 +853,7 @@ li.pickable > details > summary.item { padding-left: 46px; }
 .pickbar { position: sticky; bottom: 16px; z-index: 25; margin-top: var(--s4); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s3);
   padding: var(--s3) var(--s4); border-radius: var(--r3); box-shadow: var(--e2); background: var(--glass-strong); }
 @media (max-width: 900px) { .pickbar { bottom: 84px; } }
+/* mobile : la recherche et le tri passent à la ligne au lieu de déborder */
+.dash-main, .dash-main > * { min-width: 0; }
+.toolbar { flex-wrap: wrap; }
+.toolbar > .with-icon { flex: 1 1 220px; min-width: 0; }
