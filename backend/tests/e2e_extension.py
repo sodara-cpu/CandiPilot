@@ -161,7 +161,7 @@ def main() -> int:
             for _ in range(60):
                 if c.get(f"/api/applications/{aid}").json()["status"] == "needs_user":
                     state = sw.evaluate(find)
-                    if state:
+                    if state and state["u"]:      # l'e-mail est tapé juste après le passage en « action requise »
                         break
                 time.sleep(0.5)
             if not state:
@@ -236,6 +236,38 @@ def main() -> int:
             ctx.close()
         assert a["status"] == "submitted" and b"Camille" in received.get("raw", b""), f"statut final {a['status']}"
         print("✓ formulaire ouvert dans un nouvel onglet : suivi par l'agent, candidature envoyée")
+
+        # Scénario 5 : site réglé sur « rempli, envoyé par moi » : tout est rempli, le bouton d'envoi n'est jamais cliqué.
+        received.clear()
+        assert c.put("/api/sites", json={"domain": "127.0.0.1", "level": "prefill"}).status_code == 200
+        c.post("/api/offers", json={"url": f"http://127.0.0.1:{SITE}/job", "title": "Analyste financier FP&A", "company": "Esterel",
+                                    "location": "Paris", "description": "Analyste financier"})
+        for _ in range(60):
+            a5 = [x for x in c.get("/api/applications").json() if x["offer"]["company"] == "Esterel"]
+            if a5 and a5[0]["status"] == "queued":
+                break
+            time.sleep(0.5)
+        aid = a5[0]["id"]
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                f"{tmp}/chrome", executable_path=os.environ.get("CHROME", "/usr/bin/google-chrome"), headless=True,
+                args=[f"--disable-extensions-except={ROOT / 'extension'}", f"--load-extension={ROOT / 'extension'}", "--no-sandbox"])
+            sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=15000)
+            sw.evaluate("() => { tick(); return 0; }")
+            filled = None
+            for _ in range(120):
+                a = c.get(f"/api/applications/{aid}").json()
+                if a["status"] in ("prefilled", "submitted", "failed", "uncertain", "needs_user"):
+                    time.sleep(1)
+                    filled = sw.evaluate("""async () => { const [t] = await chrome.tabs.query({ url: 'http://127.0.0.1/apply*' });
+                      if (!t) return null; const [r] = await chrome.scripting.executeScript({ target: { tabId: t.id },
+                      func: () => [document.getElementById('fn').value, document.getElementById('cv').files.length] }); return r.result; }""")
+                    break
+                time.sleep(0.5)
+            ctx.close()
+        assert a["status"] == "prefilled" and not received.get("raw"), f"statut final {a['status']}"
+        assert filled and filled[0] == "Camille" and filled[1] == 1, filled
+        print("✓ site en « rempli, envoyé par moi » : formulaire rempli avec le CV, aucun envoi")
         return 0
     finally:
         for pr in procs:

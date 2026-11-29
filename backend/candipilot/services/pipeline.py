@@ -304,3 +304,9 @@ def notify_needs_user(db: Session, user: User, app: Application) -> None:
                 texts.get(app.needs_user_reason, app.needs_user_detail or "Intervention requise."),
                 f"{get_settings().public_url}/#/candidatures/{app.id}", app.id,
                 company=o.company, title=o.title, reason=app.needs_user_reason)
+
+
+def after_submitted(db: Session, user: User, app: Application) -> None:
+    """Suites d'une candidature confirmée : ligne du suivi personnel (Google Sheet) si un lien est configuré."""
+    from . import tracker
+    tracker.record(db, user, app)

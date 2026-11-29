@@ -121,5 +121,76 @@
     e.scrollIntoView({ block: 'center' });
     e.style.outline = '3px solid #172A46'; e.style.outlineOffset = '3px';
   }
-  window.__candipilot = { snapshot, run, highlight };
+  // ---------------------------------------------------------------- mode « écran » (extension 3)
+  const SUBMIT = /envoyer|soumettre|submit|send application|valider (ma|la) candidature|postuler maintenant|terminer|finish/i;
+  const kOf = (imgW) => innerWidth / (imgW || innerWidth);           // pixels de la capture → pixels CSS
+  const kindOf = (e) => {
+    const tag = e.tagName.toLowerCase(), type = (e.getAttribute('type') || '').toLowerCase(), role = e.getAttribute('role') || '';
+    if (tag === 'input') return ['submit', 'button', 'image'].includes(type) ? 'submit' : (type || 'text');
+    if (tag === 'a') return 'link';
+    return role || tag;
+  };
+  // Éléments interactifs visibles avec leur centre en pixels de la capture : aide Claude à viser juste.
+  function pageInfo(imgW) {
+    const k = kOf(imgW), boxes = [];
+    for (const e of deepAll(document, SEL)) {
+      if (e.disabled || (e.tagName === 'A' && !clean(e.innerText || e.getAttribute('aria-label')))) continue;
+      let r = e.getBoundingClientRect();
+      if (e.type === 'file' && (r.width < 2 || r.height < 2)) {          // champ fichier masqué : on vise son libellé ou son parent
+        const l = (e.id && document.querySelector(`label[for="${CSS.escape(e.id)}"]`)) || e.closest('label') || e.parentElement;
+        if (l) r = l.getBoundingClientRect();
+      } else if (!visible(e)) continue;
+      if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth || r.width < 2) continue;
+      const kind = kindOf(e);
+      const filled = kind === 'file' ? e.files?.length > 0 : ['checkbox', 'radio'].includes(kind) ? e.checked
+        : e.getAttribute('aria-checked') === 'true' || (e.tagName === 'SELECT' ? !!e.value : !!(e.value && kind !== 'submit' && kind !== 'button'));
+      boxes.push({ label: clean(labelOf(e) || e.innerText || e.value || e.title).slice(0, 80), type: kind,
+                   center: [Math.round((r.left + r.width / 2) / k), Math.round((r.top + r.height / 2) / k)],
+                   ...(filled ? { filled: true } : {}), ...(e.required ? { required: true } : {}) });
+      if (boxes.length >= 120) break;
+    }
+    // Éléments cliquables sans balise ni rôle (div avec onclick, curseur « main ») : indices pour Claude.
+    const seen = new Set(boxes.map((b) => b.center.join()));
+    let n = 0;
+    for (const e of document.body ? document.body.querySelectorAll('div, span, li, p, img, svg') : []) {
+      if (++n > 3000 || boxes.length >= 140) break;
+      if (e.closest(SEL) || getComputedStyle(e).cursor !== 'pointer' || (e.parentElement && getComputedStyle(e.parentElement).cursor === 'pointer')) continue;
+      const t = clean(e.innerText || e.getAttribute('aria-label') || e.getAttribute('alt') || ''), r = e.getBoundingClientRect();
+      if (!t || t.length > 60 || r.width < 8 || r.bottom < 0 || r.top > innerHeight) continue;
+      const c = [Math.round((r.left + r.width / 2) / k), Math.round((r.top + r.height / 2) / k)];
+      if (!seen.has(c.join())) boxes.push({ label: t, type: 'clickable', center: c });
+    }
+    const s = snapshot();
+    return { url: location.href, title: document.title, page_text: s.text, boxes,
+             signals: { captcha: s.signals.captcha, password_focused: document.activeElement?.type === 'password' } };
+  }
+  // Ce qui se trouve sous un point : bouton d'envoi ? champ mot de passe ?
+  function hitAt(x, y, imgW) {
+    const k = kOf(imgW), e = document.elementFromPoint(x * k, y * k);
+    if (!e) return { none: true };
+    const t = e.closest('button, a, input, [role=button], label') || e;
+    const text = clean(t.innerText || t.value || t.getAttribute('aria-label') || '');
+    const link = t.closest('a[target]'); if (link && link.target !== '_self') link.removeAttribute('target');
+    return { tag: t.tagName.toLowerCase(), text: text.slice(0, 80), password: t.type === 'password',
+             submit: (t.type === 'submit' || t.tagName === 'BUTTON' || t.getAttribute('role') === 'button') && SUBMIT.test(text) };
+  }
+  function uploadAt(file, coord, imgW) {
+    const k = kOf(imgW);
+    let input = null;
+    if (coord) {
+      const e = document.elementFromPoint(coord[0] * k, coord[1] * k);
+      const l = e && e.closest('label');
+      input = (e && e.closest('input[type=file]')) || (l && (l.control || l.querySelector('input[type=file]')))
+        || (e && e.closest('div, section, fieldset')?.querySelector('input[type=file]'));
+    }
+    input = input || deepAll(document, 'input[type=file]')[0];
+    if (!input) throw new Error('aucun champ fichier sur la page');
+    const bin = Uint8Array.from(atob(file.b64), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer(); dt.items.add(new File([bin], file.name, { type: file.mime }));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true }));
+    return file.name;
+  }
+  const passwordFocused = () => document.activeElement?.type === 'password';
+  window.__candipilot = { snapshot, run, highlight, pageInfo, hitAt, uploadAt, passwordFocused };
 })();

@@ -46,11 +46,13 @@ Coupure (onglet fermé, Chrome quitté) : nouvel essai, 3 au plus ; après un cl
 
 ## 4. Tests
 
-- `pytest` (18 tests) : parcours complet, validation, limite quotidienne, site interdit, isolement des comptes,
+- `pytest` (23 tests) : mode écran (envoi avec preuve, confirmation inventée → « à vérifier », envoi bloqué sur site
+  « rempli », connexion sans mot de passe, bascule texte si vision indisponible, crédit épuisé → remise en file), parcours complet, validation, limite quotidienne, site interdit, isolement des comptes,
   CAPTCHA et connexion, question mémorisée, crédit Claude épuisé, sources en panne, extension connectée,
   capture d'écran quand l'agent est perdu, interruptions sans doublon, sites carrières, Welcome to the Jungle.
-- `tests/e2e_extension.py` : vraie extension dans Chrome, faux site, 4 scénarios ; 5 passages consécutifs réussis
-  depuis la correction de la fenêtre dédiée (un échec par course au chargement juste avant, corrigé).
+- `tests/e2e_extension.py` : vraie extension 3.0 dans Chrome, faux site, 5 scénarios en mode écran (vrais clics,
+  frappes et envoi de fichier via `chrome.debugger`), avec le cerveau simulé. Le mode écran avec le vrai Claude
+  n'est vérifiable qu'en production (clé sur Render).
 - `tools/ui/flow.py` : parcours navigateur (inscription, démarrage, validations, ajout d'annonce, réglages).
 
 Aucune vraie candidature n'a été déposée pour tester le logiciel.
@@ -73,4 +75,5 @@ Aucune vraie candidature n'a été déposée pour tester le logiciel.
 - Portails demandant un code par e-mail (Oracle de BPCE probable) : l'utilisateur saisit le code ; non vérifié.
 - Welcome to the Jungle impose un compte pour ses candidatures directes : connexion à faire une fois.
 - Le registre des sites (auto / rempli / interdit) n'est pas une analyse juridique des conditions d'utilisation.
-- Coût Claude : environ 300 analyses par jour au plus ; la capture d'écran n'est utilisée qu'en cas de blocage.
+- Coût Claude : le mode écran envoie une capture par tour (3 gardées dans la conversation) : compter environ
+  0,10 à 0,40 $ par candidature selon la longueur du formulaire.

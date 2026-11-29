@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     adzuna_app_key: str = Field("", alias="ADZUNA_APP_KEY")
     # Lire les portails ATS du catalogue d'entreprises (désactivé en test : pas de réseau).
     catalog_sources: bool = Field(True, alias="CANDIPILOT_CATALOG_SOURCES")
+    agent_mode: str = Field("screen", alias="CANDIPILOT_AGENT_MODE")          # screen (captures) | text (liste d'éléments)
+    model_screen: str = Field("claude-sonnet-5-5", alias="CANDIPILOT_MODEL_SCREEN")
+    model_screen_fallback: str = Field("claude-opus-5-5", alias="CANDIPILOT_MODEL_SCREEN_FALLBACK")
     careers_sites: bool = Field(True, alias="CANDIPILOT_CAREERS_SITES")   # sites carrières des banques
     wttj: bool = Field(True, alias="CANDIPILOT_WTTJ")                     # Welcome to the Jungle (sitemaps)
 

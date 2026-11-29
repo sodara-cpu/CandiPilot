@@ -38,6 +38,11 @@ def handle(db, t: Task) -> None:
         app = db.get(Application, t.payload["application_id"])
         if app:
             pipeline.run_prepare(db, user, app)
+    elif t.kind == "tracker":
+        from .services import tracker
+        app = db.get(Application, t.payload["application_id"])
+        if app and user.tracker_url:
+            tracker.run(db, user, app)
     else:
         raise ValueError(f"Tâche inconnue : {t.kind}")
 

@@ -34,7 +34,7 @@ def enqueue(db: Session, kind: str, payload: dict | None = None, user_id: int | 
     return t
 
 
-URGENT_KINDS = ("prepare", "notify", "watch")
+URGENT_KINDS = ("prepare", "tracker")
 
 
 def claim(db: Session) -> Task | None:

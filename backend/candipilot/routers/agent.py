@@ -77,6 +77,30 @@ def resume(body: ResumeIn, db: Session = Depends(get_db, scope="function"), user
     return {"status": a.status.value, "job": None}
 
 
+class ScreenIn(BaseModel):
+    application_id: int
+    page: dict
+
+
+@router.post("/screen")
+def screen(body: ScreenIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
+    """Mode écran : capture + éléments positionnés + résultats des actions → prochaines actions souris/clavier."""
+    from ..services import pipeline, screen_agent
+    from ..services.brain import BrainUnavailable
+    a = _own(db, user, body.application_id)
+    try:
+        return screen_agent.step(db, user, a, body.page)
+    except BrainUnavailable as e:
+        if e.cause == "model":          # le modèle ne propose pas la vision écran : on continue en mode texte
+            a.agent_session = None
+            pipeline.journal(db, user.id, "agent_step", "Mode écran indisponible : bascule en mode texte", a.id, state="text")
+            return {"actions": [], "stop": False, "switch": "text", "status": "applying", "message": "Bascule en mode texte."}
+        pipeline.flag_brain_issue(db, user.id, e.cause)   # crédit ou clé : on rend la main sans compter d'échec
+        a.agent_session = None
+        pipeline.transition(db, a, pipeline.AppStatus.queued, "Claude indisponible : reprise automatique plus tard")
+        return {"actions": [], "stop": True, "status": "queued", "message": "Claude est indisponible : la candidature reprendra plus tard."}
+
+
 class AbortIn(BaseModel):
     application_id: int
     error: str = ""

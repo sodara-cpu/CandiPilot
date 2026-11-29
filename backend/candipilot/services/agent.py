@@ -128,7 +128,11 @@ def next_job(db: Session, user: User, reads: bool = False) -> dict | None:
     pipeline.transition(db, app, AppStatus.applying, "Prise en charge par l'extension")
     app.proof = {**app.proof, "attempt_started": now().isoformat()}
     url = form_url(app.proof.get("resume_url") or app.offer.url)
-    return {"kind": "apply", "application_id": app.id, "url": url, "company": app.offer.company, "title": app.offer.title,
+    v3 = tuple(int(x) for x in re.findall(r"\d+", user.extension_version or "")[:3] or [0]) >= (3, 0, 0)
+    mode = "screen" if v3 and get_settings().agent_mode == "screen" else "text"
+    if mode == "screen":
+        app.agent_session = None      # nouvelle tentative : nouvelle conversation
+    return {"kind": "apply", "mode": mode, "application_id": app.id, "url": url, "company": app.offer.company, "title": app.offer.title,
             "files": {k: v for k, v in (("cv", app.tailored_cv_id or (user.profile.cv_document_id if user.profile else None)),
                                          ("letter", app.letter_id)) if v}}
 
@@ -256,6 +260,7 @@ def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
         app.proof = {**app.proof, "url": url, "confirmation_text": text[:1000], "at": now().isoformat()}
         if text:
             pipeline.transition(db, app, AppStatus.submitted, "Envoyée (confirmation lue)")
+            pipeline.after_submitted(db, user, app)
             pipeline.notify.send(db, user, "submitted", f"Candidature envoyée : {app.offer.company}",
                                  f"{app.offer.title} chez {app.offer.company}. Preuve : « {text[:160]} »",
                                  f"{get_settings().public_url}/#/candidatures/{app.id}", app.id,
@@ -290,6 +295,7 @@ def watch(db: Session, user: User, app: Application, snapshot: dict) -> dict:
     if decision.get("next") == "done" and text:
         app.proof = {**app.proof, "url": snapshot.get("url", ""), "confirmation_text": text[:1000], "at": now().isoformat()}
         pipeline.transition(db, app, AppStatus.submitted, "Envoyée par l'utilisateur (confirmation lue)")
+        pipeline.after_submitted(db, user, app)
         return {**_stop(app, "submitted", "Envoyée."), "capture_proof": True}
     return {"actions": [], "stop": False, "status": "prefilled", "wait": True}
 

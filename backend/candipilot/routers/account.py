@@ -91,6 +91,7 @@ def me(user: User = Depends(current_user)):
     if seen is not None and seen.tzinfo is None:
         seen = seen.replace(tzinfo=timezone.utc)
     return {"id": user.id, "email": user.email, "submit_mode": user.submit_mode.value, "daily_limit": user.daily_limit,
+            "tracker": {"configured": bool(user.tracker_url)},
             "extension": {"seen_at": seen.isoformat() if seen else None, "version": user.extension_version or "",
                           "connected": bool(seen and (datetime.now(timezone.utc) - seen).total_seconds() < 330)},
             "paused": user.paused, "notify_email": user.notify_email, "telegram_chat_id": user.telegram_chat_id,
@@ -207,3 +208,26 @@ def get_document(doc_id: int, db: Session = Depends(get_db, scope="function"), u
     if not doc or doc.user_id != user.id:
         raise HTTPException(404, "Document introuvable.")
     return Response(doc.content, media_type=doc.mime, headers={"Content-Disposition": f'inline; filename="{doc.filename}"'})
+
+
+class TrackerIn(BaseModel):
+    url: str = ""
+
+
+@router.get("/tracker/script")
+def tracker_script(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Script Apps Script à coller dans la Google Sheet du candidat (avec son secret)."""
+    import secrets
+    from ..services import tracker
+    if not user.tracker_secret:
+        user.tracker_secret = secrets.token_urlsafe(24)
+    return {"script": tracker.APPS_SCRIPT.replace("__SECRET__", user.tracker_secret), "url": user.tracker_url}
+
+
+@router.put("/tracker")
+def tracker_set(body: TrackerIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    url = body.url.strip()
+    if url and not url.startswith("https://script.google.com/"):
+        raise HTTPException(422, "Colle l'adresse de l'application web Apps Script (elle commence par https://script.google.com/).")
+    user.tracker_url = url
+    return {"configured": bool(url)}

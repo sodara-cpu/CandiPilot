@@ -155,22 +155,176 @@ async function drive(tab, job, files) {   // `tab` peut changer : suite ouverte 
     }
     if (r.highlight) await inPage(tab.id, (id) => window.__candipilot.highlight(id), [r.highlight]);
     if (!r.stop) { await sleep(STEP_PAUSE_MS); continue; }
-    if (r.status === 'submitted') {
-      if (r.capture_proof) await proof(tab.id, job.application_id);
-      await chrome.tabs.remove(tab.id);
-    } else if (r.status === 'needs_user') {
-      if (!r.keep_tab) { await chrome.tabs.remove(tab.id); notifyUser(job.application_id, `Question : ${job.company}`, r.message, false); return; }
-      await chrome.tabs.update(tab.id, { active: true });
-      notifyUser(job.application_id, `Action requise : ${job.company}`, r.message, true);
-      const again = await waitObstacleGone(tab.id, job.application_id);
-      if (again) return drive(tab, again, files);
-    } else if (r.status === 'prefilled') {
-      await chrome.tabs.update(tab.id, { active: true });
-      notifyUser(job.application_id, `À toi de cliquer : ${job.company}`, r.message, false);
-      watchConfirmation(tab.id, job.application_id);
-    } else if (!r.keep_tab) await chrome.tabs.remove(tab.id);
-    return;
+    return finish(tab, job, files, r);
   }
+}
+
+// Fin d'une tentative (commune aux deux modes) : preuve, intervention, formulaire rempli à envoyer, fermeture.
+async function finish(tab, job, files, r) {
+  await detach(tab.id);
+  if (r.status === 'submitted') {
+    if (r.capture_proof) await proof(tab.id, job.application_id);
+    await chrome.tabs.remove(tab.id).catch(() => {});
+  } else if (r.status === 'needs_user') {
+    if (!r.keep_tab) { await chrome.tabs.remove(tab.id).catch(() => {}); notifyUser(job.application_id, `Question : ${job.company}`, r.message, false); return; }
+    await chrome.tabs.update(tab.id, { active: true });
+    chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    notifyUser(job.application_id, `Action requise : ${job.company}`, r.message, true);
+    const again = await waitObstacleGone(tab.id, job.application_id);
+    if (again) return (again.mode === 'screen' ? driveScreen : drive)(tab, again, files);
+  } else if (r.status === 'prefilled') {
+    await chrome.tabs.update(tab.id, { active: true });
+    chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    notifyUser(job.application_id, `À toi de cliquer : ${job.company}`, r.message, false);
+    watchConfirmation(tab.id, job.application_id);
+  } else if (!r.keep_tab) await chrome.tabs.remove(tab.id).catch(() => {});
+}
+
+// ---------------------------------------------------------------- mode « écran » (3.0)
+// Claude voit une capture de l'onglet et répond par des actions souris/clavier, exécutées comme de vrais
+// évènements (protocole de débogage de Chrome, comme Claude in Chrome et Playwright). Chrome affiche alors
+// « CandiPilot a commencé le débogage de ce navigateur » : c'est normal, et cela s'arrête à la fin du dépôt.
+const attached = new Set();
+async function attach(tabId) {
+  if (attached.has(tabId)) return;
+  await chrome.debugger.attach({ tabId }, '1.3');
+  attached.add(tabId);
+}
+async function detach(tabId) {
+  if (!attached.has(tabId)) return;
+  attached.delete(tabId);
+  await chrome.debugger.detach({ tabId }).catch(() => {});
+}
+chrome.debugger.onDetach.addListener((src) => attached.delete(src.tabId));
+const cdp = (tabId, method, params = {}) => chrome.debugger.sendCommand({ tabId }, method, params);
+
+async function shrink(b64, mime) {          // capture réduite à 1280 px de large (coût, précision des clics)
+  const bmp = await createImageBitmap(await (await fetch(`data:${mime};base64,${b64}`)).blob());
+  const w = Math.min(1280, bmp.width), h = Math.round(bmp.height * (w / bmp.width));
+  const c = new OffscreenCanvas(w, h); c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+  const buf = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.72 })).arrayBuffer());
+  let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return { image: 'data:image/jpeg;base64,' + btoa(bin), width: w, height: h, bmp };
+}
+async function shot(tabId) {
+  const { data } = await cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 80 });
+  return shrink(data, 'image/jpeg');
+}
+async function zoomShot(tabId, region, k) {   // zoom : une zone de la capture, en pleine résolution
+  const [x0, y0, x1, y1] = region.map((v) => v * k);
+  const { data } = await cdp(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 85,
+    clip: { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0), scale: 1 } });
+  return 'data:image/jpeg;base64,' + data;
+}
+
+const KEYS = { return: ['Enter', 'Enter', 13, '\r'], enter: ['Enter', 'Enter', 13, '\r'], tab: ['Tab', 'Tab', 9], escape: ['Escape', 'Escape', 27],
+  backspace: ['Backspace', 'Backspace', 8], delete: ['Delete', 'Delete', 46], space: [' ', 'Space', 32, ' '],
+  up: ['ArrowUp', 'ArrowUp', 38], down: ['ArrowDown', 'ArrowDown', 40], left: ['ArrowLeft', 'ArrowLeft', 37], right: ['ArrowRight', 'ArrowRight', 39],
+  page_down: ['PageDown', 'PageDown', 34], page_up: ['PageUp', 'PageUp', 33], home: ['Home', 'Home', 36], end: ['End', 'End', 35] };
+const MODS = { alt: 1, ctrl: 2, control: 2, cmd: 4, meta: 4, super: 4, shift: 8 };
+async function pressKey(tabId, spec) {
+  const parts = spec.toLowerCase().split('+'), main = parts.pop();
+  const modifiers = parts.reduce((m, p) => m | (MODS[p] || 0), 0);
+  const [key, code, vk, text] = KEYS[main.replace('arrow', '')] ||
+    (main.length === 1 ? [main, `Key${main.toUpperCase()}`, main.toUpperCase().charCodeAt(0), modifiers & 6 ? undefined : main] : [main, main, 0]);
+  await cdp(tabId, 'Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: vk, modifiers, ...(text ? { text } : {}) });
+  await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, modifiers });
+}
+async function mouse(tabId, x, y, button = 'left', clickCount = 1) {
+  await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  for (let i = 1; i <= clickCount; i++) {
+    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: i });
+    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: i });
+  }
+}
+
+// Exécute une action de Claude. `k` convertit les pixels de la capture en pixels de la page.
+async function act(tab, a, k, imgW, files, allowSubmit) {
+  const i = a.input || {}, [cx, cy] = (i.coordinate || [0, 0]).map((v) => v * k);
+  const CLICKS = { left_click: ['left', 1], double_click: ['left', 2], triple_click: ['left', 3], right_click: ['right', 1] };
+  if (CLICKS[a.name]) {
+    let hit = {};
+    if (i.coordinate) {
+      hit = await inPage(tab.id, (x, y, w) => window.__candipilot.hitAt(x, y, w), [i.coordinate[0], i.coordinate[1], imgW]).catch(() => ({}));
+      if (hit.submit && !allowSubmit) return { blocked: 'submit', text: 'Envoi final non autorisé : laissé au candidat.' };
+      await mouse(tab.id, cx, cy, ...CLICKS[a.name]);
+    } else await mouse(tab.id, 0, 0, ...CLICKS[a.name]);
+    return { text: hit.text ? `Cliqué : ${hit.text}` : 'OK', ...(hit.submit ? { submit_click: true } : {}) };
+  }
+  if (a.name === 'type') {
+    if (await inPage(tab.id, () => window.__candipilot.passwordFocused()).catch(() => false))
+      return { error: 'Champ mot de passe : la saisie est réservée au candidat.' };
+    await cdp(tab.id, 'Input.insertText', { text: String(i.text || '') });
+    return { text: 'OK' };
+  }
+  if (a.name === 'key') { for (let n = 0; n < Math.min(i.repeat || 1, 50); n++) await pressKey(tab.id, String(i.text || '')); return { text: 'OK' }; }
+  if (a.name === 'scroll') {
+    const d = 120 * Math.min(i.scroll_amount || 3, 15), dir = i.scroll_direction || 'down';
+    const [x, y] = i.coordinate ? [cx, cy] : [400, 300];
+    await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x, y,
+      deltaX: dir === 'left' ? -d : dir === 'right' ? d : 0, deltaY: dir === 'up' ? -d : dir === 'down' ? d : 0 });
+    return { text: 'OK' };
+  }
+  if (a.name === 'mouse_move') { await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: cx, y: cy }); return { text: 'OK' }; }
+  if (a.name === 'left_click_drag') {
+    const [sx, sy] = (i.start_coordinate || [0, 0]).map((v) => v * k);
+    await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: sx, y: sy, button: 'left', clickCount: 1 });
+    await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: cx, y: cy, button: 'left' });
+    await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: cx, y: cy, button: 'left', clickCount: 1 });
+    return { text: 'OK' };
+  }
+  if (a.name === 'wait') { await sleep(Math.min(i.duration || 1, 10) * 1000); return { text: 'OK' }; }
+  if (a.name === 'zoom' && i.region) return { image: await zoomShot(tab.id, i.region, k) };
+  if (a.name === 'cursor_position') return { text: 'inconnue' };
+  if (a.name === 'screenshot') return { text: 'Capture jointe ci-dessous.' };
+  if (a.name === 'upload') {
+    const f = files[i.document];
+    if (!f) return { error: `Document « ${i.document} » indisponible.` };
+    const name = await inPage(tab.id, (file, c, w) => window.__candipilot.uploadAt(file, c, w), [f, i.coordinate || null, imgW]);
+    return { text: `Fichier joint : ${name}` };
+  }
+  return { error: `Action non prise en charge : ${a.name}` };
+}
+
+async function driveScreen(tab, job, files) {
+  await attach(tab.id);
+  let results = [];
+  for (let turn = 0; turn < 45; turn++) {
+    await waitLoaded(tab.id);
+    const s = await shot(tab.id);
+    const vw = (await inPage(tab.id, () => innerWidth).catch(() => s.width)) || s.width;
+    const k = vw / s.width;
+    const info = await inPage(tab.id, (w) => window.__candipilot.pageInfo(w), [s.width]);
+    const r = await api('/api/agent/screen', { application_id: job.application_id,
+      page: { ...info, screenshot: s.image, width: s.width, height: s.height, results } });
+    if (r.switch === 'text') { await detach(tab.id); return drive(tab, job, files); }   // vision indisponible côté serveur
+    results = [];
+    const before = Date.now();
+    for (const a of r.actions || []) {
+      let res;
+      try { res = await act(tab, a, k, s.width, files, !!r.allow_submit); }
+      catch (e) {
+        if (/navigat|Frame|closed|No tab|detached/i.test(String(e))) res = { text: 'La page a changé.' };   // navigation : normal
+        else res = { error: String(e.message || e).slice(0, 200) };
+      }
+      results.push({ id: a.id, ...res });
+      if (res.error || res.blocked) break;
+      await sleep(150 + Math.random() * 250);
+    }
+    // La suite s'est ouverte dans un nouvel onglet (window.open) : on la suit.
+    await sleep(1200);
+    const [child] = (await chrome.tabs.query({})).filter((t) => t.openerTabId === tab.id && t.id !== tab.id);
+    if (child && Date.now() - before < 60000) {
+      await detach(tab.id); await chrome.tabs.remove(tab.id).catch(() => {});
+      tab = child; await chrome.tabs.update(tab.id, { active: true }).catch(() => {}); await attach(tab.id);
+    }
+    if (r.stop) {
+      if (r.actions?.length) await sleep(800);
+      return finish(tab, job, files, r);
+    }
+  }
+  await detach(tab.id);
+  throw new Error('trop d\'étapes');
 }
 
 // Fiche d'offre à lire (sites qui refusent les serveurs) : lue ici, dans le navigateur de l'utilisateur,
@@ -200,9 +354,10 @@ async function runJob(job) {
   if (job.kind === 'read') return readOffer(job);
   const files = await loadFiles(job.files);
   const tab = await openWork(job.url);
-  try { await drive(tab, job, files); }
+  try { await (job.mode === 'screen' ? driveScreen : drive)(tab, job, files); }
   catch (e) {   // l'échec est dit au serveur : la candidature ne reste pas « en cours » indéfiniment
     console.warn('[CandiPilot]', e);
+    await detach(tab.id);
     await api('/api/agent/abort', { application_id: job.application_id, error: String(e.message || e).slice(0, 300) }).catch(() => {});
   }
 }

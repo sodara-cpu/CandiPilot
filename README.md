@@ -27,9 +27,15 @@ Extension Chrome = les « mains » : ouvre l'offre, envoie la page à l'API, ex�
   (`documents.guard_cv`) ; une question obligatoire sans réponse est posée à l'utilisateur, puis mémorisée.
 - **« Envoyée » seulement avec une preuve** (texte de confirmation lu + capture d'écran). Ambiguïté ou coupure
   après le clic d'envoi : « à vérifier », jamais de nouvel essai automatique (pas de doublon).
-- **L'agent voit la page en texte, et en image quand il est perdu** : liste des éléments (champs, boutons,
-  liens « Postuler », rôles ARIA) ; si elle ne suffit pas, capture de l'onglet dans la fenêtre CandiPilot dédiée
-  et clic aux coordonnées. 6 captures, 25 étapes et 20 minutes au plus par tentative, 3 tentatives.
+- **Mode écran (extension 3.0, par défaut)** : comme Claude in Chrome. À chaque tour, l'extension envoie une capture
+  de l'onglet et la liste des éléments positionnés ; Claude répond avec l'outil « computer use » d'Anthropic (clic,
+  frappe, touche, défilement, zoom) et deux outils CandiPilot (`upload_document`, `report`). L'extension exécute ces
+  actions comme de vrais évènements via `chrome.debugger` (bandeau Chrome « a commencé le débogage », normal).
+  Garde-fous côté extension : clic sur un bouton d'envoi refusé si le site n'est pas en envoi automatique, frappe
+  refusée dans un champ mot de passe. 40 tours, 20 minutes, 3 tentatives. Si le modèle ne propose pas la vision
+  écran, bascule automatique sur le mode texte (liste des éléments, capture si perdu).
+- **Suivi Google Sheet** (Réglages › Suivi Google Sheet) : après chaque envoi confirmé, la ligne de l'offre passe à
+  « Postulé le AAAA-MM-JJ », ou une ligne A à J est ajoutée, via un script Apps Script que le candidat publie.
 - **Le texte des pages est une donnée, jamais une consigne** pour l'agent.
 - **L'état affiché est l'état réel** : extension connectée (dernier passage < 5 min) ou « en attente »,
   état de chaque source à la dernière recherche, compteurs lus en base.
@@ -70,6 +76,8 @@ Avec `decouverte.json` actif, mettre `CANDIPILOT_INTERNAL_SCHEDULER=0`. Contrat 
 | `CANDIPILOT_PUBLIC_URL` | adresse du site (liens des notifications) | configurée |
 | `FRANCE_TRAVAIL_CLIENT_ID/SECRET` | source France Travail | absente (source « non branchée ») |
 | `ADZUNA_APP_ID/KEY` | source Adzuna | absente (source « non branchée ») |
+| `CANDIPILOT_AGENT_MODE` | `screen` (défaut) ou `text` | défaut |
+| `CANDIPILOT_MODEL_SCREEN` / `_FALLBACK` | modèles du mode écran | défaut (`claude-sonnet-5-5`, puis `claude-opus-5-5`) |
 | `CANDIPILOT_N8N_PULL` + `CANDIPILOT_HOOKS_SECRET` | notifications par n8n | absentes : notifications dans l'application et l'extension seulement |
 
 Déployer : pousser sur `v2`, puis Render → candipilot-v2 → Manual Deploy → Deploy latest commit (le dépôt est public :
@@ -87,6 +95,8 @@ python tests/e2e_extension.py                   # vraie extension dans Chrome, f
                                                 # 2. connexion : e-mail saisi, mot de passe par l'utilisateur, reprise sur place
                                                 # 3. bouton invisible dans la page → capture d'écran → clic aux coordonnées
                                                 # 4. formulaire ouvert dans un nouvel onglet → suivi par l'agent
+                                                # 5. site « rempli, envoyé par moi » → tout rempli, envoi jamais cliqué
+                                                # (mode écran, vrais clics et frappes via chrome.debugger)
 ```
 
 ## Structure

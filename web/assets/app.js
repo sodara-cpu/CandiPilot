@@ -116,7 +116,7 @@ const SOURCE = { france_travail: "France Travail", adzuna: "Adzuna (agrégateur)
 const onboarded = () => S.me && S.me.profile.has_cv && S.me.profile.first_name && S.me.preferences.jobs.length;
 const consentKey = () => `cp-consent-${S.me?.id}`;
 const hasExtension = () => !!document.documentElement.dataset.candipilotExtension;
-const EXT_MIN = [2, 2, 1];   // 2.2 : fenêtre dédiée, capture, éléments ARIA ; 2.2.1 : suite ouverte dans un nouvel onglet
+const EXT_MIN = [3, 0, 0];   // 3.0 : mode écran (Claude voit la page, vrais clics et frappes)
 const extOutdated = () => { const v = (document.documentElement.dataset.candipilotExtension || "0").split(".").map(Number);
   for (let i = 0; i < 3; i++) { if ((v[i] || 0) !== EXT_MIN[i]) return (v[i] || 0) < EXT_MIN[i]; } return false; };
 const isTouch = () => matchMedia("(pointer: coarse)").matches;
@@ -848,7 +848,7 @@ async function viewOffers() {
 }
 
 // ================================================================ réglages
-const TABS = [["profil", "Profil et CV"], ["recherche", "Recherche"], ["autorisations", "Autorisations"], ["reponses", "Réponses mémorisées"], ["extension", "Extension"], ["donnees", "Données et compte"]];
+const TABS = [["profil", "Profil et CV"], ["recherche", "Recherche"], ["autorisations", "Autorisations"], ["reponses", "Réponses mémorisées"], ["extension", "Extension"], ["suivi", "Suivi Google Sheet"], ["donnees", "Données et compte"]];
 const SITE_LEVELS = [["auto", "Envoi automatique"], ["prefill", "Rempli, envoyé par moi"], ["forbidden", "Ne jamais postuler"]];
 const qaRow = (q, a, i) => `<div class="qa"><label class="sr-only" for="q-${i}">Question</label><input id="q-${i}" type="text" value="${esc(q)}" placeholder="Question, ex. Prétentions salariales">
   <label class="sr-only" for="r-${i}">Réponse</label><input id="r-${i}" type="text" value="${esc(a)}" placeholder="Ta réponse"><button type="button" class="icon-btn" data-rm aria-label="Retirer cette réponse">${icon("x")}</button></div>`;
@@ -857,6 +857,7 @@ async function viewSettings(tab = "profil") {
   if (tab === "sites") tab = "autorisations";
   if (!TABS.some(([t]) => t === tab)) tab = "profil";
   const sites = tab === "autorisations" ? await api("/api/sites") : [];
+  const tr = tab === "suivi" ? await api("/api/tracker/script") : null;
   const p = S.me.profile;
   const save = (label = "Enregistrer") => `<p class="form-error" role="alert"></p><div><button class="btn">${label}</button></div>`;
   const bodies = {
@@ -877,6 +878,19 @@ async function viewSettings(tab = "profil") {
       <div id="qa">${Object.entries(p.answers).map(([q, a], i) => qaRow(q, a, i)).join("") || `<p class="caption" id="qa-empty">Aucune réponse mémorisée pour l'instant.</p>`}</div>
       <div><button type="button" class="btn secondary" id="qa-add">Ajouter une réponse</button></div>${save()}</form>`,
     extension: () => `<div class="panel panel-pad">${extensionBlock()}</div>`,
+    suivi: () => `<section class="panel panel-pad stack"><h2>Ta Google Sheet de suivi</h2>
+        <p class="muted">Après chaque envoi confirmé, CandiPilot passe le statut de l'offre à « Postulé le … » dans ta feuille, ou ajoute une ligne si l'offre n'y est pas (colonnes A à J : date d'ajout, catégorie, entreprise, intitulé, lieu, début, date limite, lien, pourquoi, statut).</p>
+        <p class="status ${tr.url ? "ok" : "you"}" style="align-self:start">${tr.url ? "Feuille connectée" : "Pas encore connectée"}</p></section>
+      <section class="panel panel-pad stack"><h2>Connecter la feuille (une seule fois)</h2>
+        <ol class="stack" style="padding-left:20px"><li>Ouvre ta Google Sheet, puis <b>Extensions › Apps Script</b>.</li>
+          <li>Remplace le contenu par le script ci-dessous, puis enregistre.</li>
+          <li><b>Déployer › Nouveau déploiement</b>, type <b>Application web</b>, exécuter en tant que <b>Moi</b>, accès <b>Tout le monde</b>. Autorise l'accès.</li>
+          <li>Copie l'adresse de l'application web et colle-la ici.</li></ol>
+        <div class="row"><button class="btn secondary" type="button" id="copy-script">${icon("file")}Copier le script</button></div>
+        <details><summary>Voir le script</summary><pre style="white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto">${esc(tr.script)}</pre></details>
+        <form id="trk" class="stack" novalidate><label for="trk-url">Adresse de l'application web</label>
+          <input id="trk-url" name="url" type="url" value="${esc(tr.url || "")}" placeholder="https://script.google.com/macros/s/…/exec">
+          <p class="form-error" role="alert"></p><div class="row"><button class="btn">Enregistrer</button></div></form></section>`,
     donnees: () => `<section class="panel panel-pad stack"><h2>Ce que CandiPilot conserve</h2><ul class="facts-list">
         <li>${icon("user")}<p><b>Ton profil</b><span>Coordonnées, e-mail de candidature, critères et réponses mémorisées.</span></p></li>
         <li>${icon("file")}<p><b>Tes documents</b><span>Ton CV de référence, les CV adaptés et les lettres préparées.</span></p></li>
@@ -917,6 +931,11 @@ async function viewSettings(tab = "profil") {
       }
     });
   });
+  document.getElementById("copy-script")?.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(tr.script); toast("Script copié."); } catch { toast("Copie impossible : ouvre « Voir le script ».", "error"); }
+  });
+  const trk = document.getElementById("trk");
+  trk?.addEventListener("submit", (e) => { e.preventDefault(); saved(trk, async () => { await api("/api/tracker", { method: "PUT", body: { url: trk.url.value.trim() } }); viewSettings("suivi"); }); });
   const lt = document.getElementById("lt");
   lt?.addEventListener("submit", (e) => { e.preventDefault(); saved(lt, () => api("/api/profile", { method: "PUT", body: { letter_template: lt.letter_template.value } })); });
   if (tab === "profil") bindCv(() => { toast("CV remplacé."); viewSettings("profil"); });

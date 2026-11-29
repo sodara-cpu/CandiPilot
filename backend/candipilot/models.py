@@ -60,6 +60,8 @@ class User(Base):
     paused: Mapped[bool] = mapped_column(Boolean, default=False)   # interrupteur général de l'automatisation
     extension_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # dernier passage
     extension_version: Mapped[str] = mapped_column(String(20), default="")
+    tracker_url: Mapped[str] = mapped_column(String(500), default="")      # Google Sheet (Apps Script) du candidat
+    tracker_secret: Mapped[str] = mapped_column(String(64), default="")
 
     profile: Mapped["Profile"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
     preferences: Mapped["Preferences"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
@@ -156,6 +158,7 @@ class Application(Base):
     needs_user_detail: Mapped[str] = mapped_column(Text, default="")
     agent_steps: Mapped[int] = mapped_column(Integer, default=0)
     agent_memory: Mapped[list] = mapped_column(JSON, default=list)   # résumé des étapes précédentes pour Claude
+    agent_session: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # mode écran : conversation Claude en cours
     proof: Mapped[dict] = mapped_column(JSON, default=dict)          # url, texte de confirmation, capture
     error: Mapped[str] = mapped_column(Text, default="")
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

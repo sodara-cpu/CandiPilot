@@ -431,3 +431,117 @@ def test_interruption_reessaie_puis_echoue_sans_doublon(client, sent, monkeypatc
     assert r["actions"][-1]["type"] == "click"           # envoi final cliqué
     assert client.post("/api/agent/abort", headers=ext2, json={"application_id": job2["application_id"]}).json()["status"] == "uncertain"
     assert client.get("/api/agent/next", headers=ext2).json()["job"] is None
+
+
+# ---------------------------------------------------------------- mode « écran » (extension 3)
+
+JOBPAGE = {"url": "https://boards.greenhouse.io/acme/jobs/1", "title": "Analyste", "page_text": "Analyste financier\nPostuler",
+           "screenshot": "data:image/jpeg;base64,AAAA", "boxes": [{"label": "Postuler", "type": "link", "center": [640, 120]}]}
+FORMPAGE = {"url": "https://boards.greenhouse.io/acme/jobs/1/apply", "title": "Candidature", "page_text": "Votre candidature",
+            "screenshot": "data:image/jpeg;base64,BBBB", "boxes": [
+                {"label": "Prénom", "type": "text", "center": [300, 200]}, {"label": "Nom", "type": "text", "center": [300, 260]},
+                {"label": "E-mail", "type": "email", "center": [300, 320]}, {"label": "CV", "type": "file", "center": [300, 380]},
+                {"label": "Envoyer ma candidature", "type": "submit", "center": [300, 460]}]}
+
+
+def _screen_job(client, monkeypatch, fake_sources, email):
+    ext = _signup(client, email)
+    _discover(client, monkeypatch, fake_sources)
+    job = client.get("/api/agent/next?v=3.0.0", headers=ext).json()["job"]
+    assert job["mode"] == "screen"
+    return ext, job["application_id"]
+
+
+def _turn(client, ext, aid, page, results=()):
+    return client.post("/api/agent/screen", headers=ext, json={"application_id": aid, "page": {**page, "results": list(results)}}).json()
+
+
+def test_mode_ecran_de_bout_en_bout(client, sent, monkeypatch, fake_sources):
+    ext, aid = _screen_job(client, monkeypatch, fake_sources, "ecran@test.fr")
+    client.put("/api/tracker", json={"url": "https://script.google.com/macros/s/abc/exec"})
+    r = _turn(client, ext, aid, JOBPAGE)
+    assert [a["name"] for a in r["actions"]] == ["left_click"] and r["actions"][0]["input"]["coordinate"] == [640, 120]
+    ok = [{"id": a["id"], "text": "OK"} for a in r["actions"]]
+    r = _turn(client, ext, aid, FORMPAGE, ok)
+    names = [a["name"] for a in r["actions"]]
+    assert names.count("type") == 3 and "upload" in names and r["allow_submit"] is True
+    typed = [a["input"]["text"] for a in r["actions"] if a["name"] == "type"]
+    assert "Camille" in typed                                           # données du profil, rien d'inventé
+    filled = {**FORMPAGE, "boxes": [{**b, "filled": True} if b["type"] != "submit" else b for b in FORMPAGE["boxes"]]}
+    r = _turn(client, ext, aid, filled, [{"id": a["id"], "text": "OK"} for a in r["actions"]])
+    assert [a["name"] for a in r["actions"]] == ["left_click"] and r["actions"][0]["input"]["coordinate"] == [300, 460]
+    done = {"url": "https://boards.greenhouse.io/acme/jobs/1/confirmation", "title": "Merci", "screenshot": "data:image/jpeg;base64,CCCC",
+            "page_text": "Merci ! Votre candidature a bien été reçue.", "boxes": []}
+    r = _turn(client, ext, aid, done, [{"id": r["actions"][0]["id"], "text": "OK", "submit_click": True}])
+    assert r["status"] == "submitted" and r["capture_proof"]
+    a = client.get(f"/api/applications/{aid}").json()
+    assert a["status"] == "submitted" and "bien été reçue" in a["proof"]["confirmation_text"]
+    assert any(e["kind"] == "submit_click" for e in a["events"])           # compté dans la limite quotidienne
+    from candipilot.db import SessionLocal
+    from candipilot.models import Task
+    with SessionLocal() as db:                                              # ligne de suivi Google Sheet en file
+        assert db.query(Task).filter(Task.kind == "tracker", Task.status == "queued").count() == 1
+
+
+def test_mode_ecran_confirmation_invente_reste_a_verifier(client, sent, monkeypatch, fake_sources):
+    """Claude annonce une confirmation absente de la page : « à vérifier », jamais « envoyée »."""
+    from candipilot.services import brain
+    ext, aid = _screen_job(client, monkeypatch, fake_sources, "ecran2@test.fr")
+
+    class Liar(brain.FakeBrain):
+        def screen_turn(self, messages, payload):
+            return [{"type": "tool_use", "id": "toolu_x", "name": "report",
+                     "input": {"status": "submitted", "confirmation_text": "Votre candidature est envoyée", "message": "ok"}}]
+    brain.set_brain(Liar())
+    try:
+        r = _turn(client, ext, aid, FORMPAGE)
+    finally:
+        brain.set_brain(None)
+    assert r["status"] == "uncertain"
+    assert client.get("/api/agent/next?v=3.0.0", headers=ext).json()["job"] is None    # pas de renvoi
+
+
+def test_mode_ecran_site_prefill_et_envoi_bloque(client, sent, monkeypatch, fake_sources):
+    ext, aid = _screen_job(client, monkeypatch, fake_sources, "ecran3@test.fr")
+    page = {**FORMPAGE, "url": "https://www.linkedin.com/jobs/view/1/apply",
+            "boxes": [{**b, "filled": True} if b["type"] != "submit" else b for b in FORMPAGE["boxes"]]}
+    r = _turn(client, ext, aid, page)
+    assert r["status"] == "prefilled" and r["stop"]                         # ne clique pas « Envoyer »
+    # Et si un clic d'envoi a été bloqué par l'extension : pré-remplie, jamais envoyée.
+    ext2, aid2 = _screen_job(client, monkeypatch, fake_sources, "ecran4@test.fr")
+    r = _turn(client, ext2, aid2, JOBPAGE)
+    r = _turn(client, ext2, aid2, JOBPAGE, [{"id": r["actions"][0]["id"], "blocked": "submit"}])
+    assert r["status"] == "prefilled"
+
+
+def test_mode_ecran_connexion_sans_mot_de_passe(client, sent, monkeypatch, fake_sources):
+    ext, aid = _screen_job(client, monkeypatch, fake_sources, "ecran5@test.fr")
+    login = {"url": "https://boards.greenhouse.io/login", "title": "Connexion", "page_text": "Connexion", "screenshot": "data:image/jpeg;base64,DD",
+             "boxes": [{"label": "E-mail", "type": "email", "center": [300, 200]}, {"label": "Mot de passe", "type": "password", "center": [300, 260]}]}
+    r = _turn(client, ext, aid, login)
+    assert r["status"] == "needs_user" and r["watch_login"]
+    assert [a["input"].get("text") for a in r["actions"] if a["name"] == "type"] == ["ecran5@test.fr"]   # e-mail seulement
+
+
+def test_mode_ecran_indisponible_bascule_ou_reprise(client, sent, monkeypatch, fake_sources):
+    """Modèle sans vision écran : bascule en mode texte. Crédit épuisé : la candidature revient en file, sans échec compté."""
+    from candipilot.services import brain
+    ext, aid = _screen_job(client, monkeypatch, fake_sources, "ecran6@test.fr")
+
+    class NoScreen(brain.FakeBrain):
+        cause = "model"
+
+        def screen_turn(self, messages, payload):
+            raise brain.BrainUnavailable(self.cause, "test")
+    b = NoScreen()
+    brain.set_brain(b)
+    try:
+        r = _turn(client, ext, aid, JOBPAGE)
+        assert r["switch"] == "text" and not r["stop"]
+        b.cause = "credit"
+        r = _turn(client, ext, aid, JOBPAGE)
+    finally:
+        brain.set_brain(None)
+    assert r["stop"] and r["status"] == "queued"
+    a = client.get(f"/api/applications/{aid}").json()
+    assert a["status"] == "queued" and a["error"] in (None, "")
