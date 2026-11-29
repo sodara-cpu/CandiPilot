@@ -1,11 +1,14 @@
 """Application web CandiPilot v2 (API). Lancement : uvicorn candipilot.main:app"""
 from __future__ import annotations
 
+import io
 import logging
+import zipfile
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
@@ -51,7 +54,31 @@ def value_error(_, exc: ValueError):
     return JSONResponse({"detail": str(exc)}, status_code=422)
 
 
-WEB = Path(__file__).resolve().parent.parent.parent / "web"
+ROOT = Path(__file__).resolve().parent.parent.parent
+EXTENSION = ROOT / "extension"
+
+
+@lru_cache(maxsize=1)
+def _extension_zip() -> bytes:
+    """Archive de l'extension Chrome, construite une fois par processus. Un seul dossier racine :
+    après décompression, c'est lui qu'on choisit dans « Charger l'extension non empaquetée »."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(EXTENSION.rglob("*")):
+            if f.is_file() and not f.name.startswith("."):
+                z.write(f, f"candipilot-extension/{f.relative_to(EXTENSION).as_posix()}")
+    return buf.getvalue()
+
+
+@app.get("/extension.zip", include_in_schema=False)
+def extension_zip():
+    if not (EXTENSION / "manifest.json").is_file():
+        return JSONResponse({"detail": "Extension indisponible sur cette instance."}, status_code=404)
+    return Response(_extension_zip(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="candipilot-extension.zip"'})
+
+
+WEB = ROOT / "web"
 if (WEB / "index.html").is_file():
     if (WEB / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=WEB / "assets"), name="assets")

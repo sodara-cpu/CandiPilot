@@ -38,8 +38,9 @@ uvicorn candipilot.main:app --reload    # http://127.0.0.1:8000/api/docs
 python -m candipilot.worker             # dans un 2e terminal
 ```
 
-Extension : `chrome://extensions` → Mode développeur → « Charger l'extension non empaquetée » → dossier
-`extension/`. Coller l'adresse de l'API et le jeton (`POST /api/auth/extension-token`).
+Extension : télécharger `/extension.zip` depuis le site (bouton à l'étape 5 et dans Réglages > Extension), décompresser,
+puis `chrome://extensions` → Mode développeur → « Charger l'extension non empaquetée » → dossier `candipilot-extension/`
+(en local, le dossier `extension/` du dépôt). Recharger la page CandiPilot, puis « Relier l'extension ».
 
 ## n8n
 

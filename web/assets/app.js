@@ -394,10 +394,13 @@ function extensionBlock() {
     <p>L'extension CandiPilot pour Chrome ouvre les offres et remplit les formulaires, dans ton navigateur et avec tes sessions. Pendant les envois, ton ordinateur doit rester allumé et Chrome ouvert.</p>
     ${ok ? `<p class="row">${icon("check")}<span>${linked ? "Extension installée et reliée à ton compte." : "Extension installée dans ce navigateur."}</span></p>`
          : `<ol style="margin:0;padding-left:20px;display:grid;gap:6px">
-             <li>Ouvre <b>chrome://extensions</b> et active le <b>mode développeur</b>.</li>
-             <li>Clique sur « Charger l'extension non empaquetée » et choisis le dossier <b>extension</b> de CandiPilot.</li>
+             <li>Télécharge l'extension ci-dessous et décompresse le fichier .zip.</li>
+             <li>Ouvre <b>chrome://extensions</b> et active le <b>mode développeur</b> (en haut à droite).</li>
+             <li>Clique sur « Charger l'extension non empaquetée » et choisis le dossier <b>candipilot-extension</b>.</li>
              <li>Recharge cette page, puis clique sur « Relier l'extension ».</li></ol>`}
-    <div><button class="btn ${ok ? "" : "secondary"}" type="button" data-link-ext>${linked ? "Relier à nouveau" : "Relier l'extension"}</button></div></div>`;
+    <div class="row">${ok ? "" : `<a class="btn" href="/extension.zip" download>${icon("download", "ico-s")}<span>Télécharger l'extension</span></a>`}
+      <button class="btn ${ok ? "" : "secondary"}" type="button" data-link-ext>${linked ? "Relier à nouveau" : "Relier l'extension"}</button>
+      ${ok ? `<a class="btn text" href="/extension.zip" download>Télécharger la dernière version</a>` : ""}</div></div>`;
 }
 
 // ================================================================ démarrage

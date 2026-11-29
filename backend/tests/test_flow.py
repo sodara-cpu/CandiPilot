@@ -268,3 +268,18 @@ def test_sites_carrieres_banques():
     assert [(p.title, p.company, p.url) for p in bpce] == [("Stage - 6 mois - Sales Trading Taux F/H", "Natixis CIB France",
                                                             "https://recrutement.bpce.fr/job/stage-sales-trading-taux")]
     assert "Desk taux" in bpce[0].description
+
+
+def test_extension_telechargeable(client):
+    import io
+    import json
+    import zipfile
+    r = client.get("/extension.zip")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    assert "candipilot-extension.zip" in r.headers["content-disposition"]
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    names = z.namelist()
+    assert all(n.startswith("candipilot-extension/") for n in names)
+    manifest = json.loads(z.read("candipilot-extension/manifest.json"))
+    assert "https://candipilot-v2.onrender.com/*" in manifest["content_scripts"][0]["matches"]
+    assert "candipilot-extension/link.js" in names and "candipilot-extension/background.js" in names
