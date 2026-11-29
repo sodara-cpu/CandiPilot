@@ -45,9 +45,9 @@ with sync_playwright() as p:
     expect(pg.locator(".toast").last).to_contain_text("Annonce ajoutée")
     for _ in range(40):
         pg.goto(B + "/#/accueil"); pg.reload(); pg.wait_for_timeout(700)
-        if pg.locator("text=Valider l'envoi").count(): break
-    pg.click("text=Valider l'envoi")
-    expect(pg.locator(".toast").last).to_contain_text("Envoi validé")
+        if pg.locator("text=Lancer celle-ci").count(): break
+    pg.click("text=Lancer celle-ci")
+    expect(pg.locator(".toast").last).to_contain_text("Candidature lancée")
     print("✓ ajout d'annonce, préparation et validation d'un envoi")
     pg.goto(B + "/#/candidatures"); pg.fill("#q", "zzz"); expect(pg.locator("#count")).to_have_text("0 candidature")
     pg.fill("#q", "Démo"); expect(pg.locator("#count")).to_have_text("1 candidature")

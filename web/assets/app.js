@@ -617,7 +617,7 @@ function bindActions(root = $app) {
       try {
         if (act === "resume") { await api(`/api/applications/${id}/resume`, { method: "POST", body: {} }); await refresh("Candidature relancée."); }
         if (act === "skip") { await api(`/api/applications/${id}/skip`, { method: "POST" }); await refresh("Offre écartée."); }
-        if (act === "validate") { await api(`/api/applications/${id}/validate`, { method: "POST" }); await refresh("Envoi validé : la candidature part au prochain passage de l'extension."); }
+        if (act === "validate") { await api(`/api/applications/${id}/validate`, { method: "POST" }); await refresh("Candidature lancée : elle part au prochain passage de l'extension."); }
         if (act === "sent") { await api(`/api/applications/${id}/confirm-sent`, { method: "POST" }); await refresh("Envoi enregistré."); }
       } catch (x) { toast(x.message, "error"); }
     });
