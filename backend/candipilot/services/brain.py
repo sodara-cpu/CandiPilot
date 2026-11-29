@@ -168,8 +168,14 @@ class ClaudeBrain:
         self.s = settings
         self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
+    _down: tuple[float, str] = (0.0, "")   # (jusqu'à quand, cause) : évite de solliciter l'API quand elle refuse tout
+
     def _call(self, model: str, system: str, tool: dict, content: Any, max_tokens: int = 2000) -> dict:
+        import time
+
         import anthropic
+        if time.time() < self._down[0]:
+            raise BrainUnavailable(self._down[1], "en attente")
         try:
             msg = self.client.messages.create(
                 model=model, max_tokens=max_tokens, system=system, tools=[tool],
@@ -178,9 +184,11 @@ class ClaudeBrain:
             )
         except anthropic.BadRequestError as e:
             if "credit balance" in str(e).lower():
+                self._down = (time.time() + 60, "credit")
                 raise BrainUnavailable("credit", str(e)) from e
             raise
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as e:
+            self._down = (time.time() + 60, "key")
             raise BrainUnavailable("key", str(e)) from e
         except anthropic.NotFoundError as e:
             raise BrainUnavailable("model", f"{model}: {e}") from e

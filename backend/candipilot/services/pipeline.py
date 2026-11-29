@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import (AppStatus, Application, Document, Event, Offer, SiteLevel, SubmitMode, User, now)
 from . import discovery, documents, notify, queue, sites
-from .brain import get_brain
+from .brain import BrainUnavailable, get_brain
 
 log = logging.getLogger("candipilot.pipeline")
 
@@ -91,6 +91,8 @@ def search_terms(jobs: list[str]) -> list[str]:
         terms = list(key)
         try:
             terms += [t.strip().lower() for t in get_brain().search_terms(list(key)) if t.strip()]
+        except BrainUnavailable:
+            raise   # la tâche attendra le retour de Claude plutôt que de trier avec des termes incomplets
         except Exception as e:  # noqa: BLE001
             logging.getLogger("candipilot.pipeline").warning("termes de recherche : %s", e)
             return list(key)
@@ -185,6 +187,9 @@ def _matches_today(db: Session, user_id: int) -> int:
 def run_match(db: Session, user: User, offer: Offer) -> Application | None:
     prefs = prefs_dict(user)
     reason = prefilter(prefs, offer)
+    if not reason and offer.source != "manual" and prefs.get("jobs") \
+            and not discovery.title_matcher(search_terms(prefs["jobs"]))(offer.title):
+        reason = "Intitulé hors des métiers visés"
     if reason:
         offer.score, offer.score_reasons = 0, {"reasons": [], "gaps": [reason], "dealbreaker": reason}
         return None
