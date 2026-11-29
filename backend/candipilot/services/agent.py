@@ -23,8 +23,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..models import AppStatus, Application, Event, SiteLevel, User, now
-from . import pipeline, sites
+from ..models import AppStatus, Application, Event, Offer, SiteLevel, User, now
+from . import pipeline, queue, sites
 from .brain import get_brain
 
 FINAL_SUBMIT = re.compile(r"(envoyer|soumettre|valider)\s+(ma\s+|la\s+)?candidature|^\s*(submit|send)(\s+application)?\s*$|"
@@ -38,19 +38,60 @@ def sent_today(db: Session, user_id: int) -> int:
                                                          Event.created_at >= since)) or 0
 
 
-def next_job(db: Session, user: User) -> dict | None:
-    """Prochaine candidature pour les mains. Reprend d'abord celles relancées après une intervention."""
+READ_LEASE = timedelta(minutes=10)
+
+
+def read_job(db: Session, user: User) -> dict | None:
+    """Prochaine fiche d'offre à lire dans le navigateur (sites qui refusent les serveurs). Réservée 10 min."""
+    lease = now() - READ_LEASE
+    for o in db.scalars(select(Offer).where(Offer.user_id == user.id, Offer.score.is_(None),
+                                            Offer.source.in_(pipeline.BROWSER_READ_SOURCES), Offer.description == "")
+                        .order_by(Offer.id).limit(50)):
+        since = (o.score_reasons or {}).get("reading_since")
+        if since and since > lease.isoformat():
+            continue
+        o.score_reasons = {**(o.score_reasons or {}), "reading_since": now().isoformat()}
+        return {"kind": "read", "offer_id": o.id, "url": o.url}
+    return None
+
+
+def receive_read(db: Session, user: User, offer: Offer, ld_blocks: list[str]) -> dict:
+    """Fiche lue par l'extension : on complète l'offre, puis l'analyse est lancée."""
+    from .discovery import careers, wttj
+    ld = careers.job_ld("".join(f'<script type="application/ld+json">{b}</script>' for b in ld_blocks[:10]))
+    reasons = {k: v for k, v in (offer.score_reasons or {}).items() if k != "reading_since"}
+    if not ld:
+        offer.score, offer.score_reasons = 0, {**reasons, "reasons": [], "gaps": ["Offre introuvable ou retirée"],
+                                               "dealbreaker": "Offre introuvable ou retirée"}
+        return {"ok": True, "status": "unavailable"}
+    f = wttj.from_page(ld)
+    if f["valid_through"] and f["valid_through"][:10] < now().date().isoformat():
+        offer.score, offer.score_reasons = 0, {**reasons, "reasons": [], "gaps": ["Offre expirée"], "dealbreaker": "Offre expirée"}
+        return {"ok": True, "status": "expired"}
+    for k in ("title", "company", "location", "contract", "description", "published_at"):
+        if f[k]:
+            setattr(offer, k, f[k])
+    offer.remote = offer.remote or f["remote"]
+    if not offer.description:
+        offer.description = "(fiche sans description)"
+    offer.score_reasons = reasons
+    queue.enqueue(db, "match", {"offer_id": offer.id}, user.id, dedupe_key=f"match:{offer.id}")
+    return {"ok": True, "status": "read"}
+
+
+def next_job(db: Session, user: User, reads: bool = False) -> dict | None:
+    """Prochaine tâche pour les mains : d'abord une candidature (reprises comprises), sinon une fiche à lire."""
     if user.paused:
         return None
     if sent_today(db, user.id) >= (user.daily_limit or get_settings().default_daily_limit):
-        return None
+        return read_job(db, user) if reads else None
     app = db.scalar(select(Application).where(Application.user_id == user.id, Application.status == AppStatus.queued)
                     .order_by(Application.updated_at).limit(1))
     if not app:
-        return None
+        return read_job(db, user) if reads else None
     pipeline.transition(db, app, AppStatus.applying, "Prise en charge par l'extension")
     url = app.proof.get("resume_url") or app.offer.url
-    return {"application_id": app.id, "url": url, "company": app.offer.company, "title": app.offer.title,
+    return {"kind": "apply", "application_id": app.id, "url": url, "company": app.offer.company, "title": app.offer.title,
             "files": {k: v for k, v in (("cv", app.tailored_cv_id or (user.profile.cv_document_id if user.profile else None)),
                                          ("letter", app.letter_id)) if v}}
 

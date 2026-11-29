@@ -1,4 +1,5 @@
-// CandiPilot : les « mains ». Reçoit une candidature, ouvre l'offre, envoie la page à l'API (Claude décide),
+// CandiPilot : les « mains ». Lit les fiches d'offre que les sites refusent aux serveurs, et pour chaque
+// candidature : ouvre l'offre, envoie la page à l'API (Claude décide),
 // exécute les actions, s'arrête et prévient quand l'utilisateur doit intervenir. Aucune décision prise ici.
 const STEP_PAUSE_MS = 1500, WATCH_EVERY_MS = 4000, WATCH_MAX_MS = 30 * 60 * 1000;
 let busy = false;
@@ -121,7 +122,31 @@ async function drive(tab, job, files) {
   }
 }
 
+// Fiche d'offre à lire (sites qui refusent les serveurs) : lue ici, dans le navigateur de l'utilisateur,
+// puis envoyée à l'API pour analyse. Lecture simple d'abord ; si la page n'a pas son bloc JobPosting
+// (contenu chargé par script), on l'ouvre dans un onglet en arrière-plan, puis on le ferme.
+const LD_RX = /<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi;
+
+async function readOffer(job) {
+  let ld = [];
+  try {
+    const r = await fetch(job.url, { credentials: 'include', headers: { Accept: 'text/html' } });
+    if (r.ok) ld = [...(await r.text()).matchAll(LD_RX)].map((m) => m[1]);
+  } catch (e) { /* on passe à l'onglet */ }
+  if (!ld.some((b) => b.includes('JobPosting'))) {
+    const tab = await chrome.tabs.create({ url: job.url, active: false });
+    try {
+      await waitLoaded(tab.id);
+      const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id },
+        func: () => [...document.querySelectorAll('script[type="application/ld+json"]')].map((s) => s.textContent) });
+      ld = res?.result || [];
+    } finally { await chrome.tabs.remove(tab.id).catch(() => {}); }
+  }
+  await api('/api/agent/read', { offer_id: job.offer_id, ld });
+}
+
 async function runJob(job) {
+  if (job.kind === 'read') return readOffer(job);
   const files = await loadFiles(job.files);
   const tab = await chrome.tabs.create({ url: job.url, active: false });
   try { await drive(tab, job, files); } catch (e) { console.warn('[CandiPilot]', e); }
@@ -132,11 +157,13 @@ async function tick() {
   if (busy || !token || paused) return;
   busy = true;
   try {
-    for (let n = 0; n < 5; n++) {                           // au plus 5 candidatures d'affilée, puis pause
-      const { job } = await api('/api/agent/next');
+    // Par passage : au plus 5 candidatures et 20 fiches lues, puis pause jusqu'au suivant.
+    for (let applied = 0, read = 0; applied < 5 && read < 20;) {
+      const { job } = await api('/api/agent/next?reads=1');
       if (!job) break;
-      await runJob(job);
-      await sleep(5000 + Math.random() * 10000);
+      try { await runJob(job); } catch (e) { console.warn('[CandiPilot]', e); }
+      if (job.kind === 'read') { read++; await sleep(2500 + Math.random() * 3500); }
+      else { applied++; await sleep(5000 + Math.random() * 10000); }
     }
   } catch (e) { console.warn('[CandiPilot]', e); }
   finally { busy = false; }

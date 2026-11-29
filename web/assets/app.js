@@ -113,6 +113,9 @@ const SOURCE = { france_travail: "France Travail", adzuna: "Adzuna (agrégateur)
 const onboarded = () => S.me && S.me.profile.has_cv && S.me.profile.first_name && S.me.preferences.jobs.length;
 const consentKey = () => `cp-consent-${S.me?.id}`;
 const hasExtension = () => !!document.documentElement.dataset.candipilotExtension;
+const EXT_MIN = [2, 1, 0];   // lecture des fiches d'offre (Welcome to the Jungle)
+const extOutdated = () => { const v = (document.documentElement.dataset.candipilotExtension || "0").split(".").map(Number);
+  for (let i = 0; i < 3; i++) { if ((v[i] || 0) !== EXT_MIN[i]) return (v[i] || 0) < EXT_MIN[i]; } return false; };
 const isTouch = () => matchMedia("(pointer: coarse)").matches;
 
 async function load() {
@@ -392,6 +395,7 @@ function extensionBlock() {
   const ok = hasExtension(), linked = store.get(`cp-ext-${S.me.id}`);
   return `<div class="stack">
     <p>L'extension CandiPilot pour Chrome ouvre les offres et remplit les formulaires, dans ton navigateur et avec tes sessions. Pendant les envois, ton ordinateur doit rester allumé et Chrome ouvert.</p>
+    ${ok && extOutdated() ? `<p class="row">${icon("alert")}<span><b>Mets à jour l'extension</b> : télécharge la dernière version, remplace le dossier, puis clique sur ↻ dans chrome://extensions. Sans elle, les offres Welcome to the Jungle ne peuvent pas être lues.</span></p>` : ""}
     ${ok ? `<p class="row">${icon("check")}<span>${linked ? "Extension installée et reliée à ton compte." : "Extension installée dans ce navigateur."}</span></p>`
          : `<ol style="margin:0;padding-left:20px;display:grid;gap:6px">
              <li>Télécharge l'extension ci-dessous et décompresse le fichier .zip.</li>
@@ -400,7 +404,7 @@ function extensionBlock() {
              <li>Recharge cette page, puis clique sur « Relier l'extension ».</li></ol>`}
     <div class="row">${ok ? "" : `<a class="btn" href="/extension.zip" download>${icon("download", "ico-s")}<span>Télécharger l'extension</span></a>`}
       <button class="btn ${ok ? "" : "secondary"}" type="button" data-link-ext>${linked ? "Relier à nouveau" : "Relier l'extension"}</button>
-      ${ok ? `<a class="btn text" href="/extension.zip" download>Télécharger la dernière version</a>` : ""}</div></div>`;
+      ${ok ? `<a class="btn ${extOutdated() ? "" : "text"}" href="/extension.zip" download>Télécharger la dernière version</a>` : ""}</div></div>`;
 }
 
 // ================================================================ démarrage

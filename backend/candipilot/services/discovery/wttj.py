@@ -1,10 +1,10 @@
 """Welcome to the Jungle : toutes les offres publiées sur la plateforme, y compris celles des grands groupes
 (Société Générale, BNP Paribas, Crédit Agricole CIB, Natixis...).
 
-Lecture conforme au robots.txt du site : on lit les sitemaps d'offres (publiés pour les moteurs de recherche),
-jamais la page de recherche. L'adresse de chaque offre contient son intitulé et sa ville : le tri par métier
-se fait dessus, sans rien télécharger de plus. Seules les fiches retenues sont lues, via leur bloc schema.org
-« JobPosting » (le format prévu pour la diffusion des offres).
+Le serveur lit seulement les sitemaps d'offres (publiés pour les moteurs de recherche, autorisés par robots.txt).
+L'adresse de chaque offre contient son intitulé, son entreprise et sa ville : le tri par métier se fait dessus.
+Le site refuse les fiches aux serveurs (403) : c'est l'extension, dans le navigateur de l'utilisateur, qui lit
+ensuite chaque fiche retenue (bloc schema.org « JobPosting ») et l'envoie à l'analyse (voir agent.read_job).
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from . import JobPosting, html_to_text
-from .careers import HTML, _place, job_ld
+from .careers import HTML, _place
 
 log = logging.getLogger("candipilot.discovery.wttj")
 BASE = "https://www.welcometothejungle.com"
@@ -91,32 +91,35 @@ def pick(cands: list[tuple[datetime, str, str, str]], skip: set[str]) -> list[tu
     return out
 
 
+def _pretty(slug_part: str) -> str:
+    t = re.sub(r"\s+", " ", slug_part.replace("-", " ")).strip()
+    return t[:1].upper() + t[1:]
+
+
 def search(c: httpx.Client, prefs: dict, keep, skip: set[str] | None = None) -> list[JobPosting]:
-    """`skip` : adresses déjà connues du compte, pour qu'une nouvelle recherche aille plus loin au lieu de relire les mêmes."""
+    """Offres retenues sur leur adresse, sans fiche (description vide) : l'extension la lira.
+    `skip` : adresses déjà connues du compte, pour qu'une nouvelle recherche aille plus loin."""
     locs = [l.lower() for l in prefs.get("locations") or []]
     # Les offres en France ont une adresse /fr/ ; les adresses /en/ seules sont surtout des postes à l'étranger.
     langs = ("fr",) if not locs or locs == ["france"] else ("fr", "en")
     out: list[JobPosting] = []
-    for _d, url, slug_t, company in pick(candidates(c, keep, langs), skip or set()):
-        try:
-            r = c.get(url, headers=HTML)
-            if r.status_code != 200:
-                continue
-        except httpx.HTTPError:
-            continue
-        ld = job_ld(r.text)
-        if not ld:
-            continue
-        valid = _date(str(ld.get("validThrough") or ""))
-        if valid and valid < datetime.now(timezone.utc):
-            continue
-        title = (ld.get("title") or "").strip() or slug_t
-        if not keep(title):
-            continue
-        org = ld.get("hiringOrganization") or {}
-        emp = ld.get("employmentType") or ""
-        out.append(JobPosting("wttj", url, title[:300], (org.get("name") if isinstance(org, dict) else "") or company.replace("-", " ").title(),
-                              _place(ld), (", ".join(emp) if isinstance(emp, list) else str(emp))[:60],
-                              str(ld.get("jobLocationType") or "").upper() == "TELECOMMUTE",
-                              html_to_text(ld.get("description") or "")[:6000], str(ld.get("datePosted") or "")))
+    for d, url, slug_t, company in pick(candidates(c, keep, langs), skip or set()):
+        slug = url.rsplit("/", 1)[-1]
+        _t, city = slug_title(slug)
+        out.append(JobPosting("wttj", url, _pretty(slug_t), _pretty(company), _pretty(city),
+                              published_at=d.date().isoformat(), extra={"read_in_browser": True}))
     return out
+
+
+def from_page(ld: dict) -> dict:
+    """Champs d'une offre tirés du bloc JobPosting de sa fiche (lu par l'extension)."""
+    org = ld.get("hiringOrganization") or {}
+    emp = ld.get("employmentType") or ""
+    return {"title": (ld.get("title") or "").strip()[:300],
+            "company": ((org.get("name") if isinstance(org, dict) else "") or "")[:200],
+            "location": _place(ld)[:200],
+            "contract": (", ".join(emp) if isinstance(emp, list) else str(emp))[:60],
+            "remote": str(ld.get("jobLocationType") or "").upper() == "TELECOMMUTE",
+            "description": html_to_text(ld.get("description") or "")[:6000],
+            "published_at": str(ld.get("datePosted") or "")[:40],
+            "valid_through": str(ld.get("validThrough") or "")}

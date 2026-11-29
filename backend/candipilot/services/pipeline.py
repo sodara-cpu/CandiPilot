@@ -80,6 +80,13 @@ def offer_dict(o: Offer) -> dict:
 
 # ---------------------------------------------------------------- 1. découverte
 
+BROWSER_READ_SOURCES = {"wttj"}     # sites qui refusent leurs fiches aux serveurs : lues par l'extension
+READ_WAIT = timedelta(hours=24)
+
+
+def needs_read(o: Offer) -> bool:
+    return o.source in BROWSER_READ_SOURCES and not o.description and o.score is None
+
 MAX_NEW_PER_RUN = 80  # au-delà, les offres restantes reviennent à la recherche suivante
 _terms_cache: dict[tuple, list[str]] = {}
 
@@ -149,10 +156,16 @@ def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> 
         except IntegrityError:
             continue
         new += 1
+        if p.extra.get("read_in_browser"):
+            continue        # l'extension lit d'abord la fiche (agent.read_job), puis l'analyse est lancée
         queue.enqueue(db, "match", {"offer_id": o.id}, user.id, dedupe_key=f"match:{o.id}")
     # Offres déjà trouvées mais jamais analysées (Claude indisponible, tâche échouée) : on les reprend.
-    for oid in db.scalars(select(Offer.id).where(Offer.user_id == user.id, Offer.score.is_(None)).limit(MAX_NEW_PER_RUN)).all():
-        queue.enqueue(db, "match", {"offer_id": oid}, user.id, dedupe_key=f"match:{oid}")
+    # Une offre qui attend sa lecture par l'extension depuis plus de READ_WAIT est analysée sur son intitulé.
+    waited = now() - READ_WAIT
+    for o in db.scalars(select(Offer).where(Offer.user_id == user.id, Offer.score.is_(None)).limit(4 * MAX_NEW_PER_RUN)).all():
+        if needs_read(o) and o.created_at.replace(tzinfo=o.created_at.tzinfo or waited.tzinfo) > waited:
+            continue
+        queue.enqueue(db, "match", {"offer_id": o.id}, user.id, dedupe_key=f"match:{o.id}")
     journal(db, user.id, "discover", f"{len(postings)} offres lues, {new} nouvelles", found=len(postings), new=new, errors=errors)
     return {"found": len(postings), "new": new, "errors": errors}
 

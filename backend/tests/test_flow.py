@@ -285,29 +285,17 @@ def test_extension_telechargeable(client):
     assert "candipilot-extension/link.js" in names and "candipilot-extension/background.js" in names
 
 
-def test_welcome_to_the_jungle():
-    """Sitemaps (tri par l'intitulé de l'adresse, offres récentes, /fr/ seulement) puis fiche JSON-LD."""
+WTTJ_B = "https://www.welcometothejungle.com"
+
+
+def _wttj_handler(urls, ld, calls):
     import gzip
     import json as _json
-    from datetime import datetime, timezone
 
     import httpx
-
-    from candipilot.services.discovery import title_matcher, wttj
-
-    B = "https://www.welcometothejungle.com"
-    index = f"<sitemapindex><sitemap><loc>{B}/sitemaps/job-listings.0.xml.gz</loc></sitemap><sitemap><loc>{B}/sitemaps/seo-jobs.0.xml.gz</loc></sitemap></sitemapindex>"
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
-    urls = [("fr/companies/societe-generale/jobs/stage-sales-trading-actions-f-h_la-defense_SG_ab1", today),
-            ("en/companies/societe-generale/jobs/stage-sales-trading-actions-f-h_la-defense_SG_ab1", today),
-            ("fr/companies/natixis/jobs/stage-sales-trading-taux_paris", "2020-01-01T00:00:00+00:00"),
-            ("fr/companies/thales/jobs/ingenieur-radar_limours", today),
-            ("en/companies/jpmorgan/jobs/sales-trading-analyst_new-york", today)]
-    listing = "<urlset>" + "".join(f"<url><loc>{B}/{u}</loc><lastmod>{d}</lastmod></url>" for u, d in urls) + "</urlset>"
-    ld = {"@type": "JobPosting", "title": "Stage - Sales & Trading Actions F/H", "employmentType": "INTERN",
-          "hiringOrganization": {"@type": "Organization", "name": "Société Générale"}, "datePosted": "2026-11-20",
-          "description": "<p>Desk actions cash</p>", "jobLocation": [{"@type": "Place", "address": {"addressLocality": "La Défense", "addressCountry": "FR"}}]}
-    calls = []
+    index = (f"<sitemapindex><sitemap><loc>{WTTJ_B}/sitemaps/job-listings.0.xml.gz</loc></sitemap>"
+             f"<sitemap><loc>{WTTJ_B}/sitemaps/seo-jobs.0.xml.gz</loc></sitemap></sitemapindex>")
+    listing = "<urlset>" + "".join(f"<url><loc>{WTTJ_B}/{u}</loc><lastmod>{d}</lastmod></url>" for u, d in urls) + "</urlset>"
 
     def handler(req: httpx.Request):
         calls.append(str(req.url))
@@ -316,22 +304,80 @@ def test_welcome_to_the_jungle():
             return httpx.Response(200, content=gzip.compress(index.encode()))
         if "job-listings" in p:
             return httpx.Response(200, content=gzip.compress(listing.encode()))
-        if "/jobs/" in p:
-            return httpx.Response(200, text=f'<html><script type="application/ld+json">{_json.dumps(ld)}</script></html>')
+        if "/jobs/" in p:   # comme en production : fiches refusées au serveur
+            return httpx.Response(403)
         return httpx.Response(404)
+    return handler
 
+
+def _today():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+
+def test_welcome_to_the_jungle_sitemap():
+    """Tri sur l'adresse (intitulé), offres récentes, /fr/ seulement, aucune fiche lue par le serveur."""
+    from datetime import datetime, timezone
+
+    import httpx
+
+    from candipilot.services.discovery import title_matcher, wttj
+
+    t = _today()
+    urls = [("fr/companies/societe-generale/jobs/stage-sales-trading-actions-f-h_la-defense_SG_ab1", t),
+            ("en/companies/societe-generale/jobs/stage-sales-trading-actions-f-h_la-defense_SG_ab1", t),
+            ("fr/companies/natixis/jobs/stage-sales-trading-taux_paris", "2020-01-01T00:00:00+00:00"),
+            ("fr/companies/thales/jobs/ingenieur-radar_limours", t),
+            ("en/companies/jpmorgan/jobs/sales-trading-analyst_new-york", t)]
+    calls = []
     keep = title_matcher(["sales & trading", "sales trading"])
-    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+    with httpx.Client(transport=httpx.MockTransport(_wttj_handler(urls, {}, calls))) as c:
         got = wttj.search(c, {"locations": ["France"]}, keep)
-    assert [(p.title, p.company, p.location, p.contract, p.source) for p in got] == [
-        ("Stage - Sales & Trading Actions F/H", "Société Générale", "La Défense, FR", "INTERN", "wttj")]
-    assert got[0].url.endswith("/fr/companies/societe-generale/jobs/stage-sales-trading-actions-f-h_la-defense_SG_ab1")
-    assert "Desk actions" in got[0].description
-    assert not any("seo-jobs" in u or "thales" in u or "natixis" in u or "jpmorgan" in u for u in calls)
-    # Offre déjà connue : pas relue.
-    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+    assert [(p.title, p.company, p.location, p.description, p.extra) for p in got] == [
+        ("Stage sales trading actions f h", "Societe generale", "La defense", "", {"read_in_browser": True})]
+    assert got[0].url == f"{WTTJ_B}/fr/companies/societe-generale/jobs/stage-sales-trading-actions-f-h_la-defense_SG_ab1"
+    assert not any("/jobs/" in u or "seo-jobs" in u for u in calls)
+    with httpx.Client(transport=httpx.MockTransport(_wttj_handler(urls, {}, calls))) as c:
         assert wttj.search(c, {"locations": ["France"]}, keep, {got[0].url}) == []
-    # Au plus PER_COMPANY offres par entreprise.
     d = datetime.now(timezone.utc)
     many = [(d, f"u{i}", "t", "hermes") for i in range(6)] + [(d, "v1", "t", "edf")]
     assert [x[1] for x in wttj.pick(many, set())] == ["u0", "u1", "u2", "v1"]
+
+
+def test_lecture_des_fiches_par_l_extension(client, monkeypatch):
+    """Offre WTTJ trouvée par le serveur, fiche lue par l'extension (2.1+), puis analyse et candidature."""
+    import json as _json
+
+    import httpx
+
+    from candipilot.services import pipeline
+
+    ext = _signup(client, "wttj@example.com")
+    url = "fr/companies/natixis/jobs/stage-analyste-financier-f-h_paris_NATIX_x1"
+    calls = []
+    s = get_settings()
+    monkeypatch.setattr(s, "catalog_sources", False)
+    monkeypatch.setattr(s, "careers_sites", False)
+    monkeypatch.setattr(s, "wttj", True)
+    monkeypatch.setattr(discovery, "http", lambda: httpx.Client(transport=httpx.MockTransport(_wttj_handler([(url, _today())], {}, calls))))
+    pipeline._terms_cache.clear()
+    assert client.post("/api/discover").status_code == 200
+    worker.drain()
+    offers = client.get("/api/offers").json()
+    assert [(o["source"], o["score"]) for o in offers] == [("wttj", None)]     # pas analysée sans sa fiche
+    assert client.get("/api/agent/next", headers=ext).json()["job"] is None    # ancienne extension : rien
+    job = client.get("/api/agent/next?reads=1", headers=ext).json()["job"]
+    assert job == {"kind": "read", "offer_id": offers[0]["id"], "url": f"{WTTJ_B}/{url}"}
+    assert client.get("/api/agent/next?reads=1", headers=ext).json()["job"] is None   # réservée à cet onglet
+    ld = {"@type": "JobPosting", "title": "Stage - Analyste financier (F/H)", "employmentType": "INTERN",
+          "hiringOrganization": {"name": "Natixis CIB"}, "description": "<p>Modélisation financière, analyste financier</p>",
+          "jobLocation": {"address": {"addressLocality": "Paris", "addressCountry": "FR"}}}
+    r = client.post("/api/agent/read", headers=ext, json={"offer_id": job["offer_id"], "ld": ["{}", _json.dumps(ld)]})
+    assert r.json()["status"] == "read"
+    worker.drain()
+    o = client.get("/api/offers").json()[0]
+    assert (o["title"], o["company"], o["location"], o["contract"]) == ("Stage - Analyste financier (F/H)", "Natixis CIB", "Paris, FR", "INTERN")
+    assert o["score"] == 85
+    assert [a["offer"]["id"] for a in client.get("/api/applications").json()] == [o["id"]]
+    # Fiche retirée : écartée sans analyse.
+    assert client.post("/api/agent/read", headers=ext, json={"offer_id": o["id"], "ld": []}).json()["status"] == "already"

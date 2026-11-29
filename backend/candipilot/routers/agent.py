@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import AppStatus, Application, Document, Event, User
+from ..models import AppStatus, Application, Document, Event, Offer, User
 from ..security import extension_user, hooks_auth
 from ..services import agent, queue
 
@@ -25,8 +25,24 @@ def _own(db: Session, user: User, app_id: int) -> Application:
 
 
 @router.get("/next")
-def next_job(db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
-    return {"job": agent.next_job(db, user)}
+def next_job(reads: int = 0, db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
+    """`reads=1` : l'extension sait lire des fiches (2.1+). Les versions plus anciennes ne reçoivent que des candidatures."""
+    return {"job": agent.next_job(db, user, reads=bool(reads))}
+
+
+class ReadIn(BaseModel):
+    offer_id: int
+    ld: list[str] = []          # contenus des blocs <script type="application/ld+json"> de la fiche
+
+
+@router.post("/read")
+def read(body: ReadIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
+    o = db.get(Offer, body.offer_id)
+    if not o or o.user_id != user.id:
+        raise HTTPException(404, "Offre introuvable.")
+    if o.description or o.score is not None:
+        return {"ok": True, "status": "already"}
+    return agent.receive_read(db, user, o, [b[:200_000] for b in body.ld])
 
 
 class StepIn(BaseModel):
