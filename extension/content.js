@@ -45,8 +45,13 @@
       elements.push(item);
     }
     const html = document.documentElement.innerHTML;
-    const captcha = /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|arkoselabs|funcaptcha/i.test(
-      [...document.querySelectorAll('iframe')].map((f) => f.src).join(' ')) || !!document.querySelector('.g-recaptcha, .h-captcha, .cf-turnstile');
+    // Un CAPTCHA ne bloque que s'il est affiché : les widgets « invisibles » (Lever, Greenhouse) sont présents
+    // sur tous leurs formulaires et ne demandent rien tant qu'ils ne s'ouvrent pas.
+    const shown = (e) => { const r = e.getBoundingClientRect(), st = getComputedStyle(e);
+      return r.width >= 60 && r.height >= 60 && st.visibility !== 'hidden' && st.display !== 'none' && +st.opacity !== 0; };
+    const captcha = [...document.querySelectorAll('iframe')].some((f) =>
+        /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|arkoselabs|funcaptcha/i.test(f.src) && shown(f) && !/size=invisible/.test(f.src))
+      || [...document.querySelectorAll('.g-recaptcha, .h-captcha, .cf-turnstile')].some((e) => shown(e) && e.dataset.size !== 'invisible');
     const password = elements.some((x) => x.type === 'password');
     return { url: location.href, title: document.title, text: (document.body?.innerText || '').slice(0, 6000), elements,
              signals: { captcha, password, iframes: [...document.querySelectorAll('iframe')].map((f) => f.src).filter(Boolean).slice(0, 10) } };
