@@ -163,7 +163,11 @@ _FOREIGN = re.compile(r"\b(usa|united states|u\.s\.|new york|san francisco|chica
                       r"germany|deutschland|berlin|munich|spain|madrid|barcelona|italy|milan|netherlands|amsterdam|"
                       r"belgium|brussels|portugal|lisbon|switzerland|zurich|geneva|poland|warsaw|sweden|stockholm|"
                       r"denmark|copenhagen|norway|finland|india|bangalore|singapore|japan|tokyo|china|australia|sydney|"
-                      r"dubai|israel|tel aviv|emea remote|apac|latam)\b", re.I)
+                      r"dubai|israel|tel aviv|emea remote|apac|latam|s[aã]o paulo|menlo park|bellevue|redmond|los angeles|"
+                      r"atlanta|denver|miami|hong kong|shanghai|beijing|seoul|mumbai|bengaluru|hyderabad|manila|porto|"
+                      r"prague|budapest|bucharest|vienna|luxembourg|frankfurt|hamburg|oslo|helsinki|athens|istanbul|"
+                      r"cairo|nairobi|lagos|johannesburg|buenos aires|bogot[aá]|montr[eé]al|vancouver)\b"
+                      r"|\bus-[a-z]{2}\b|,\s*us\b", re.I)
 _FRANCE = re.compile(r"\b(france|paris|lyon|marseille|lille|toulouse|nantes|bordeaux|nice|strasbourg|rennes|montpellier|"
                      r"grenoble|la défense|ile-de-france|île-de-france|fr)\b", re.I)
 
