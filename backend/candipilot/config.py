@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     # Lire les portails ATS du catalogue d'entreprises (désactivé en test : pas de réseau).
     catalog_sources: bool = Field(True, alias="CANDIPILOT_CATALOG_SOURCES")
     careers_sites: bool = Field(True, alias="CANDIPILOT_CAREERS_SITES")   # sites carrières des banques
+    wttj: bool = Field(True, alias="CANDIPILOT_WTTJ")                     # Welcome to the Jungle (sitemaps)
 
     # Notifications.
     brevo_api_key: str = Field("", alias="CANDIPILOT_BREVO_API_KEY")

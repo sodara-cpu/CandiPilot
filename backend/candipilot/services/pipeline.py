@@ -130,7 +130,8 @@ def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> 
     prefs = prefs_dict(user)
     if not prefs.get("jobs"):
         return {"found": 0, "new": 0, "errors": ["Aucun métier ciblé."]}
-    postings, errors = discovery.search_all(prefs, get_settings(), sources, search_terms(prefs["jobs"]))
+    known = set(db.scalars(select(Offer.url).where(Offer.user_id == user.id)))
+    postings, errors = discovery.search_all(prefs, get_settings(), sources, search_terms(prefs["jobs"]), known)
     new = 0
     for p in postings:
         if new >= MAX_NEW_PER_RUN:

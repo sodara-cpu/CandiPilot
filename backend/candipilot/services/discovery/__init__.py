@@ -1,7 +1,8 @@
 """Découverte d'offres par des canaux prévus pour être lus (API officielles et API publiques des ATS).
 
-Aucun site d'emploi n'est « scrapé » : France Travail et Adzuna ont des API officielles, et les ATS
-(Greenhouse, Lever, Ashby, SmartRecruiters, Workable) publient leurs offres pour des services tiers.
+France Travail et Adzuna ont des API officielles, les ATS (Greenhouse, Lever, Ashby, SmartRecruiters, Workable)
+publient leurs offres pour des services tiers, et Welcome to the Jungle publie des sitemaps d'offres. Les sites
+carrières sont lus dans le respect de leur robots.txt, fiche par fiche, via le bloc schema.org JobPosting.
 """
 from __future__ import annotations
 
@@ -91,12 +92,12 @@ def catalog() -> list[dict]:
 
 
 def search_all(prefs: dict, settings, sources: list[dict] | None = None,
-               terms: list[str] | None = None) -> tuple[list[JobPosting], list[str]]:
+               terms: list[str] | None = None, known_urls: set[str] | None = None) -> tuple[list[JobPosting], list[str]]:
     """Toutes les sources actives. Renvoie (offres dédoublonnées, erreurs lisibles). Une source en panne n'arrête pas les autres.
 
     Les sites carrières publient toutes leurs offres : on ne garde, source par source, que celles dont le titre
     correspond aux métiers visés (`terms`), pour rester léger en mémoire et ne pas faire analyser l'inutile."""
-    from . import adzuna, ats, careers, france_travail
+    from . import adzuna, ats, careers, france_travail, wttj
 
     out: list[JobPosting] = []
     errors: list[str] = []
@@ -107,12 +108,16 @@ def search_all(prefs: dict, settings, sources: list[dict] | None = None,
         runs.append(("Adzuna", lambda c: adzuna.search(c, prefs, settings)))
     srcs = sources if sources is not None else (catalog() if settings.catalog_sources else [])
     keep = title_matcher(terms if terms is not None else (prefs.get("jobs") or []))
-    for s in srcs:
-        runs.append((f"{s['platform']}:{s['token']}", lambda c, s=s: ats.fetch(c, s["platform"], s["token"], s.get("company", ""), keep)))
+    # Ordre = priorité : chaque recherche n'ajoute qu'un nombre limité d'offres nouvelles. Sites carrières et
+    # Welcome to the Jungle (surtout des postes en France) passent avant le catalogue d'ATS (beaucoup de postes à l'étranger).
     if getattr(settings, "careers_sites", False) and sources is None:
         queries = [j for j in (prefs.get("jobs") or []) if j.strip()]
         for key in careers.SITES:
             runs.append((f"site:{key}", lambda c, key=key: careers.fetch(c, key, queries, keep)))
+    if getattr(settings, "wttj", False) and sources is None:
+        runs.append(("Welcome to the Jungle", lambda c: wttj.search(c, prefs, keep, known_urls)))
+    for s in srcs:
+        runs.append((f"{s['platform']}:{s['token']}", lambda c, s=s: ats.fetch(c, s["platform"], s["token"], s.get("company", ""), keep)))
     with http() as client:
         for name, fn in runs:
             try:

@@ -231,24 +231,24 @@ def test_claude_sans_credit_reporte_et_informe(client, monkeypatch, fake_sources
 
 
 def test_sites_carrieres_banques():
-    """Page de recherche HTML + fiche JSON-LD (BNP/SG) et API JSON (BPCE), filtrées par titre."""
+    """Page de recherche HTML + fiche JSON-LD (SG) et API JSON (BPCE), filtrées par titre."""
     import json as _json
 
     import httpx
 
     from candipilot.services.discovery import careers, title_matcher
 
-    search = ('<html><a href="/emploi-carriere/offre-emploi/stage-sales-trading">STAGE Stage Sales &amp; Trading Actions PARIS</a>'
-              '<a href="/emploi-carriere/offre-emploi/developpeur-java">CDI Développeur Java PARIS</a>'
-              '<a href="/emploi-carriere/toutes-offres-emploi/digital">Digital</a></html>')
+    search = ('<html><a href="/fr/offres-d-emploi/stage-sales-trading">STAGE Stage Sales &amp; Trading Actions PARIS</a>'
+              '<a href="/fr/offres-d-emploi/developpeur-java">CDI Développeur Java PARIS</a>'
+              '<a href="/fr/rechercher/digital">Digital</a></html>')
     ld = {"@context": "https://schema.org", "@type": "JobPosting", "title": "Stage - Sales & Trading Actions (F/H)",
           "description": "<p>Assister le desk actions</p>", "employmentType": "Stage", "datePosted": "2026-11-20",
           "jobLocation": {"@type": "Place", "address": {"addressLocality": "Paris", "addressCountry": "FR"}}}
     detail = f'<html><script type="application/ld+json">{_json.dumps(ld)}</script></html>'
 
     def handler(req: httpx.Request):
-        if req.url.host == "group.bnpparibas":
-            return httpx.Response(200, text=search if "toutes-offres" in req.url.path else detail)
+        if req.url.host == "careers.societegenerale.com":
+            return httpx.Response(200, text=search if "rechercher" in req.url.path else detail)
         if req.url.host == "recrutement.bpce.fr" and req.method == "POST":
             return httpx.Response(200, json={"data": {"items": [
                 {"post_id": 7, "title": "Stage - 6 mois - Sales Trading Taux F/H", "brand": ["Natixis CIB France"],
@@ -261,7 +261,7 @@ def test_sites_carrieres_banques():
 
     keep = title_matcher(["sales & trading", "sales trading"])
     with httpx.Client(transport=httpx.MockTransport(handler)) as c:
-        bnp = careers.fetch(c, "bnpparibas", ["Sales & Trading"], keep)
+        bnp = careers.fetch(c, "societegenerale", ["Sales & Trading"], keep)
         bpce = careers.fetch(c, "bpce", ["Sales & Trading"], keep)
     assert [(p.title, p.location, p.contract) for p in bnp] == [("Stage - Sales & Trading Actions (F/H)", "Paris, FR", "Stage")]
     assert "desk actions" in bnp[0].description
@@ -283,3 +283,55 @@ def test_extension_telechargeable(client):
     manifest = json.loads(z.read("candipilot-extension/manifest.json"))
     assert "https://candipilot-v2.onrender.com/*" in manifest["content_scripts"][0]["matches"]
     assert "candipilot-extension/link.js" in names and "candipilot-extension/background.js" in names
+
+
+def test_welcome_to_the_jungle():
+    """Sitemaps (tri par l'intitulé de l'adresse, offres récentes, /fr/ seulement) puis fiche JSON-LD."""
+    import gzip
+    import json as _json
+    from datetime import datetime, timezone
+
+    import httpx
+
+    from candipilot.services.discovery import title_matcher, wttj
+
+    B = "https://www.welcometothejungle.com"
+    index = f"<sitemapindex><sitemap><loc>{B}/sitemaps/job-listings.0.xml.gz</loc></sitemap><sitemap><loc>{B}/sitemaps/seo-jobs.0.xml.gz</loc></sitemap></sitemapindex>"
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    urls = [("fr/companies/societe-generale/jobs/stage-sales-trading-actions-f-h_la-defense_SG_ab1", today),
+            ("en/companies/societe-generale/jobs/stage-sales-trading-actions-f-h_la-defense_SG_ab1", today),
+            ("fr/companies/natixis/jobs/stage-sales-trading-taux_paris", "2020-01-01T00:00:00+00:00"),
+            ("fr/companies/thales/jobs/ingenieur-radar_limours", today),
+            ("en/companies/jpmorgan/jobs/sales-trading-analyst_new-york", today)]
+    listing = "<urlset>" + "".join(f"<url><loc>{B}/{u}</loc><lastmod>{d}</lastmod></url>" for u, d in urls) + "</urlset>"
+    ld = {"@type": "JobPosting", "title": "Stage - Sales & Trading Actions F/H", "employmentType": "INTERN",
+          "hiringOrganization": {"@type": "Organization", "name": "Société Générale"}, "datePosted": "2026-11-20",
+          "description": "<p>Desk actions cash</p>", "jobLocation": [{"@type": "Place", "address": {"addressLocality": "La Défense", "addressCountry": "FR"}}]}
+    calls = []
+
+    def handler(req: httpx.Request):
+        calls.append(str(req.url))
+        p = req.url.path
+        if p.endswith("index.xml.gz"):
+            return httpx.Response(200, content=gzip.compress(index.encode()))
+        if "job-listings" in p:
+            return httpx.Response(200, content=gzip.compress(listing.encode()))
+        if "/jobs/" in p:
+            return httpx.Response(200, text=f'<html><script type="application/ld+json">{_json.dumps(ld)}</script></html>')
+        return httpx.Response(404)
+
+    keep = title_matcher(["sales & trading", "sales trading"])
+    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+        got = wttj.search(c, {"locations": ["France"]}, keep)
+    assert [(p.title, p.company, p.location, p.contract, p.source) for p in got] == [
+        ("Stage - Sales & Trading Actions F/H", "Société Générale", "La Défense, FR", "INTERN", "wttj")]
+    assert got[0].url.endswith("/fr/companies/societe-generale/jobs/stage-sales-trading-actions-f-h_la-defense_SG_ab1")
+    assert "Desk actions" in got[0].description
+    assert not any("seo-jobs" in u or "thales" in u or "natixis" in u or "jpmorgan" in u for u in calls)
+    # Offre déjà connue : pas relue.
+    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+        assert wttj.search(c, {"locations": ["France"]}, keep, {got[0].url}) == []
+    # Au plus PER_COMPANY offres par entreprise.
+    d = datetime.now(timezone.utc)
+    many = [(d, f"u{i}", "t", "hermes") for i in range(6)] + [(d, "v1", "t", "edf")]
+    assert [x[1] for x in wttj.pick(many, set())] == ["u0", "u1", "u2", "v1"]

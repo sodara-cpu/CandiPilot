@@ -711,7 +711,9 @@ async function viewApp(id) {
 async function viewOffers() {
   $app.innerHTML = shell("offres", `<div class="stack-l" aria-busy="true"><span class="sk" style="width:160px;height:30px"></span><div class="panel panel-pad stack"><span class="sk" style="width:70%;height:14px"></span><span class="sk" style="width:50%;height:14px"></span></div></div>`);
   bindShell();
-  const offers = await api("/api/offers");
+  // Candidatures relues ici : celles créées depuis le dernier passage sur l'accueil doivent compter comme retenues.
+  const [offers, apps] = await Promise.all([api("/api/offers"), api("/api/applications")]);
+  S.apps = apps;
   const appBy = Object.fromEntries(S.apps.map((a) => [a.offer.id, a]));
   const groupOf = (o) => appBy[o.id] ? "kept" : o.score === null ? "pending" : "out";
   const LABEL = { all: "Toutes", kept: "Retenues", out: "Non retenues", pending: "En analyse" };
@@ -720,7 +722,7 @@ async function viewOffers() {
     ${offers.length ? `<div class="toolbar" role="search"><div class="with-icon">${icon("search")}<label class="sr-only" for="oq">Rechercher une offre</label><input id="oq" type="search" placeholder="Entreprise, poste, ville" value="${esc(UI.offerQuery)}"></div></div>
       <div class="chips" role="group" aria-label="Filtrer">${Object.keys(LABEL).map((g) => `<button type="button" class="chip-btn" data-og="${g}" aria-pressed="${UI.offerGroup === g}">${LABEL[g]} <em>${g === "all" ? offers.length : offers.filter((o) => groupOf(o) === g).length}</em></button>`).join("")}</div>
       <p class="result-count" id="ocount" aria-live="polite"></p><ul class="list" id="oresults"></ul>`
-    : `<div class="panel empty">${icon("search")}<h2>Pas encore d'offre</h2><p>Lance une recherche : CandiPilot interroge France Travail, Adzuna et les sites carrières d'entreprises.</p></div>`}
+    : `<div class="panel empty">${icon("search")}<h2>Pas encore d'offre</h2><p>Lance une recherche : CandiPilot parcourt les sites carrières des entreprises et Welcome to the Jungle.</p></div>`}
     <section class="section"><details class="panel"><summary class="panel-pad spread" style="cursor:pointer;list-style:none"><span><b>Ajouter une annonce trouvée ailleurs</b><br><span class="caption">Elle suit le même circuit : analyse, préparation, envoi.</span></span>${icon("upload")}</summary>
       <form id="add" class="stack" style="padding:0 24px 24px" novalidate>
         <div class="field"><label class="label" for="ad-url">Lien de l'annonce</label><input id="ad-url" type="url" name="url" placeholder="https://"></div>

@@ -204,7 +204,11 @@ class ClaudeBrain:
     def match(self, candidate: dict, prefs: dict, offer: dict) -> dict:
         system = ("Tu évalues l'adéquation d'une offre d'emploi pour un candidat, comme un recruteur exigeant. "
                   "90+ : profil idéal. 70-89 : bonne candidature. 50-69 : possible mais faible. <50 : inutile. "
-                  "Les critères du candidat (métiers, lieux, contrats, exclusions, date) sont éliminatoires.")
+                  "Les critères du candidat (métiers, lieux, contrats, exclusions, date) sont éliminatoires, "
+                  "mais seulement s'ils sont clairement violés. Lieux : « France » couvre toute la France ; "
+                  "la ville où habite le candidat n'est ni un critère ni un défaut. Date : la date de début visée "
+                  "(criteres.start_date) prime sur la disponibilité indiquée dans le profil ; ne pas signaler d'écart entre les deux, "
+                  "et ne rendre la date éliminatoire que si l'offre est clairement incompatible avec elle.")
         return self._call(self.s.model_fast, system, MATCH_TOOL,
                           {"candidat": candidate, "criteres": prefs, "offre": offer}, 800)
 

@@ -22,11 +22,7 @@ MAX_QUERIES = 6      # recherches au plus par site
 HTML = {"Accept": "text/html,application/xhtml+xml"}
 
 SITES = {
-    "bnpparibas": {
-        "company": "BNP Paribas", "kind": "html",
-        "search": "https://group.bnpparibas/emploi-carriere/toutes-offres-emploi?q={q}",
-        "link": r"/emploi-carriere/offre-emploi/[\w-]+$",
-    },
+    # BNP Paribas : son robots.txt interdit la recherche (?q=) ; ses offres arrivent par Welcome to the Jungle.
     "societegenerale": {
         "company": "Société Générale", "kind": "html",
         "search": "https://careers.societegenerale.com/rechercher?query={q}",
