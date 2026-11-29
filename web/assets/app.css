@@ -736,3 +736,67 @@ details.offer[open] > summary { border-bottom: 1px solid var(--line); }
 [data-ideas] { gap: var(--s3); }
 .idea-group { display: grid; gap: 6px; }
 .idea-group .chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
+
+/* ================================================================ COUCHE « REPÈRES » (ergonomie, nov. 2026)
+   Une couleur d'action (cobalt) réservée aux boutons et liens d'action ; le bleu nuit reste la structure.
+   Vert = confirmé, ambre = à toi, gris = écarté. Tout est additif et ciblé : retirer ce bloc rend l'ancien rendu. */
+:root {
+  --action: #2446B8;          /* contraste 7,9:1 sur blanc */
+  --action-hover: #1B379A;
+  --action-soft: #E8EDFB;
+  --focus: #2446B8;
+}
+.btn:not(.secondary):not(.text):not(.danger):not(.ghost) { background: var(--action); }
+.btn:not(.secondary):not(.text):not(.danger):not(.ghost):hover { background: var(--action-hover); }
+.next .btn:not(.secondary):not(.text):not(.danger):not(.ghost) { background: #fff; color: var(--primary); }
+.next .btn:not(.secondary):not(.text):not(.danger):not(.ghost):hover { background: #E9EEF6; }
+.btn.text { color: var(--action); }
+.btn.text:hover { color: var(--action-hover); background: var(--action-soft); }
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* confirmée = vert, partout (étiquettes et tampon de preuve) */
+.status.sent { background: var(--ok-bg); color: var(--ok); }
+.stamp { border-color: var(--ok); color: var(--ok); box-shadow: inset 0 0 0 2px var(--surface), inset 0 0 0 3.5px var(--ok); }
+
+/* parcours : où j'en suis, ce qui est fait, ce qui vient */
+.journey { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); list-style: none; margin: 0; padding: 6px; gap: 4px; border-radius: var(--r3); }
+.journey li { min-width: 0; }
+.journey a { display: grid; gap: 2px; height: 100%; padding: 10px 12px 11px; border-radius: 12px; color: inherit; text-decoration: none; position: relative; }
+.journey a:hover { background: rgba(255, 255, 255, .75); }
+.journey .j-top { display: flex; align-items: center; gap: 6px; font: var(--t-caption); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.journey .j-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--line-2); background: var(--surface); }
+.journey .j-dot .ico { width: 11px; height: 11px; }
+.journey b { font: 500 26px/1.1 var(--font-display); letter-spacing: -0.01em; color: var(--ink); }
+.journey .j-sub { font: var(--t-caption); font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.journey [data-state="done"] .j-dot { background: var(--ok); border-color: var(--ok); color: #fff; }
+.journey [data-state="now"] a { background: var(--surface); box-shadow: 0 1px 2px rgba(16, 28, 46, .06), 0 6px 16px -8px rgba(16, 28, 46, .2); }
+.journey [data-state="now"] .j-dot { border-color: var(--action); box-shadow: inset 0 0 0 4px var(--surface), inset 0 0 0 9px var(--action); }
+.journey [data-state="now"] .j-top { color: var(--action); font-weight: 600; }
+.journey [data-state="todo"] b { color: var(--ink-3); }
+@media (max-width: 1100px) { .journey { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 600px) {
+  .journey { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; }
+  .journey li { flex: 0 0 44%; scroll-snap-align: start; }
+}
+
+/* réglages actifs : deux colonnes compactes */
+.kv.compact { gap: var(--s3); }
+.kv.compact > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: var(--s3); align-items: baseline; }
+.kv.compact dt { margin: 0; }
+.kv.compact dd { margin: 0; }
+
+/* mobile : la prochaine action d'abord, le reste en dessous, sans bandeau démesuré */
+@media (max-width: 600px) {
+  .next-main { padding: var(--s5); gap: var(--s2); }
+  .next h2 { font-size: 24px; }
+  .next .row { gap: var(--s2); }
+  .next .row .btn { flex: 1 1 auto; }
+  .next-side { padding: var(--s4) var(--s5); grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--s4); }
+  .next-side .caption { grid-column: 1 / -1; }
+  .next-side .big { font-size: 32px; }
+  .next-side .quota { grid-column: 2; }
+  .next-side .row { grid-column: 1 / -1; margin-top: 0; }
+}
+.journey b.j-word { font: 600 15px/1.9 var(--font); letter-spacing: 0; }
+.dash-journey { margin-bottom: var(--s5); }
+.set-links { display: flex; flex-wrap: wrap; gap: 0 var(--s2); padding: 0 var(--s4) var(--s4); }

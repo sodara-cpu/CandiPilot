@@ -93,11 +93,12 @@ const GROUP = {
   needs_user: "you", prefilled: "you", awaiting_validation: "you", uncertain: "you",
   submitted: "sent", failed: "off", skipped: "off",
 };
-const GROUP_LABEL = { all: "Toutes", you: "À toi", run: "En cours", sent: "Envoyées", off: "Écartées" };
+const GROUP_LABEL = { all: "Toutes", you: "À toi", run: "En cours", sent: "Confirmées", off: "Écartées" };
 function statusLabel(a) {
   if (a.status === "needs_user") return { login: "Connexion requise", captcha: "Vérification requise", question: "Question", blocked: "Bloquée" }[a.needs_user_reason] || "Intervention";
-  return { matched: "Retenue", preparing: "Préparation", queued: "Prête à partir", applying: "Envoi en cours", prefilled: "À envoyer par toi",
-           awaiting_validation: "À valider", uncertain: "À vérifier", submitted: "Envoyée", failed: "Échec", skipped: "Écartée" }[a.status] || a.status;
+  // offre retenue → dossier en préparation → dossier prêt → candidature en cours → candidature confirmée
+  return { matched: "Offre retenue", preparing: "Dossier en préparation", queued: "Dossier prêt", applying: "Candidature en cours", prefilled: "À envoyer par toi",
+           awaiting_validation: "Attend ton signal", uncertain: "Envoi à vérifier", submitted: "Confirmée", failed: "Échec", skipped: "Écartée" }[a.status] || a.status;
 }
 const statusTag = (a) => `<span class="status ${GROUP[a.status]}">${esc(statusLabel(a))}</span>`;
 // La note de Claude est traduite en un niveau lisible, toujours accompagné de ses raisons.
@@ -650,7 +651,8 @@ function viewHome() {
   const off = S.apps.filter((a) => GROUP[a.status] === "off");
   const pr = S.me.preferences, isNew = !S.apps.length && !S.dash.offers;
   const ps = pilotState();
-  const status = ps.key !== "on" && ps.key !== "search" ? ps.detail
+  const status = ps.key === "noext" ? "Les candidatures partent depuis Chrome, sur ton ordinateur : l'extension n'est pas connectée en ce moment."
+    : ps.key !== "on" && ps.key !== "search" ? ps.detail
     : you.length ? `${plural(you.length, "candidature attend", "candidatures attendent")} ton intervention.`
     : isNew ? "Ta recherche est prête. Il ne reste qu'à lancer la première recherche d'offres."
     : S.dash.unscored && !run.length ? "Les offres trouvées sont en cours d'analyse. Seules celles qui atteignent ton niveau d'exigence deviennent des candidatures."
@@ -658,7 +660,8 @@ function viewHome() {
   const notices = [];
   if (S.dash.brain_issue) notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon("alert")}</span><div><b>L'analyse des offres est en pause</b><p class="muted">${esc(S.dash.brain_issue)} ${S.dash.unscored ? `${plural(S.dash.unscored, "offre trouvée attend", "offres trouvées attendent")} et ` : "Les offres "}seront analysées automatiquement dès que le service répond de nouveau.</p></div></div>`);
   else if (S.dash.unscored) notices.push(`<div class="notice info"><span class="tile blue" aria-hidden="true">${icon("search")}</span><div><b>Analyse en cours</b><p class="muted">${plural(S.dash.unscored, "offre trouvée est", "offres trouvées sont")} en cours d'analyse. Les plus pertinentes apparaîtront ici.</p></div></div>`);
-  if (!store.get(consentKey())) notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon("sliders")}</span><div><b>Confirme ce que CandiPilot peut faire en ton nom</b><p class="muted">Mode d'envoi et limite par jour, à vérifier une fois.</p>
+  const alreadyRunning = S.apps.some((x) => ["applying", "submitted", "uncertain", "prefilled"].includes(x.status));
+  if (!store.get(consentKey()) && !alreadyRunning) notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon("sliders")}</span><div><b>Confirme ce que CandiPilot peut faire en ton nom</b><p class="muted">Mode d'envoi et limite par jour, à vérifier une fois.</p>
     <div class="row"><a class="btn secondary" href="#/reglages/autorisations">Vérifier mes autorisations</a></div></div></div>`);
   if (ps.key === "noext" || ps.key === "setup") notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon(ps.key === "noext" ? "plug" : "user")}</span><div><b>${esc(ps.label)}</b>
     <p class="muted">${esc(ps.detail)}${ps.key === "noext" && isTouch() ? " Depuis ton téléphone, tu suis l'avancement et tu réponds aux questions ; les envois partent de l'ordinateur." : ""}</p>
@@ -679,27 +682,18 @@ function viewHome() {
     ${isNew ? "" : `<section class="section" aria-labelledby="h-now"><div class="section-head"><h2 id="h-now">En ce moment</h2><button class="btn text" data-discover>${icon("search")}Chercher de nouvelles offres</button></div>
       <div class="panel">${run.length ? `<ul class="activity">${run.slice(0, 6).map(activityLine).join("")}</ul>${run.length > 6 ? `<p class="caption" style="padding:12px 24px">Et ${run.length - 6} autres. <a href="#/candidatures">Tout voir</a></p>` : ""}`
         : `<div class="empty" style="padding:32px 24px"><p>Aucune candidature en préparation. Les nouvelles offres sont recherchées automatiquement plusieurs fois par jour.</p></div>`}</div></section>
-    <section class="section" aria-labelledby="h-sent"><div class="section-head"><h2 id="h-sent">Dernières candidatures envoyées</h2>${sent.length ? `<a class="btn text" href="#/candidatures">Toutes les candidatures</a>` : ""}</div>
-      ${sent.length ? `<ul class="list">${sent.slice(0, 5).map((a) => `<li>${appRow(a)}</li>`).join("")}</ul>` : `<div class="panel empty"><p>Aucune candidature envoyée pour l'instant. Chaque envoi confirmé par le site apparaîtra ici, avec sa preuve.</p></div>`}</section>`}`;
+    <section class="section" aria-labelledby="h-sent"><div class="section-head"><h2 id="h-sent">Dernières candidatures confirmées</h2>${sent.length ? `<a class="btn text" href="#/candidatures">Toutes les candidatures</a>` : ""}</div>
+      ${sent.length ? `<ul class="list">${sent.slice(0, 5).map((a) => `<li>${appRow(a)}</li>`).join("")}</ul>` : `<div class="panel empty"><p>Aucune candidature confirmée pour l'instant. Chaque envoi confirmé par le site apparaîtra ici, avec sa preuve.</p></div>`}</section>`}`;
 
   const side = `
-    <section class="panel" aria-labelledby="h-res"><div class="panel-head"><h2 id="h-res" style="font-size:16px">Ce qui a été fait</h2></div>
-      <div class="numbers">
-        <a href="#/offres" data-og-link="all"><b>${S.dash.offers}</b><span>offres trouvées</span></a>
-        <a href="#/offres" data-og-link="good"><b>${S.dash.relevant}</b><span>pertinentes pour toi</span></a>
-        <a href="#/candidatures" data-g-link="run"><b>${(S.dash.applications.queued || 0) + (S.dash.applications.preparing || 0) + (S.dash.applications.matched || 0)}</b><span>dossiers prêts ou en préparation</span></a>
-        <a href="#/candidatures" data-g-link="sent"><b>${sent.length}</b><span>envoyées et confirmées</span></a>
-        <a href="#/candidatures" data-g-link="you"><b>${you.length}</b><span>${plural(you.length, "intervention", "interventions").replace(/^\d+ /, "")} à faire</span></a>
-        <a href="#/candidatures" data-g-link="you"><b>${S.dash.applications.uncertain || 0}</b><span>envois à vérifier</span></a></div></section>
     ${sourcesPanel()}
-    <section class="panel" aria-labelledby="h-crit"><div class="panel-head"><h2 id="h-crit" style="font-size:16px">Ta recherche</h2><a class="btn text" href="#/reglages/recherche">Modifier</a></div>
-      <dl class="kv panel-pad"><div><dt>Métiers</dt><dd>${esc(pr.jobs.join(", ") || "Aucun")}</dd></div>
+    <section class="panel" aria-labelledby="h-set"><div class="panel-head"><h2 id="h-set" style="font-size:16px">Réglages actifs</h2></div>
+      <dl class="kv compact panel-pad"><div><dt>Métiers</dt><dd>${esc(pr.jobs.join(", ") || "Aucun")}</dd></div>
         <div><dt>Lieux</dt><dd>${esc(pr.locations.join(", ") || "Partout")}</dd></div>
         <div><dt>Contrats</dt><dd>${esc(pr.contracts.map((c) => (CONTRACTS.find((x) => x[0] === c) || [c, c])[1]).join(", ") || "Tous")}</dd></div>
-        <div><dt>Exigence</dt><dd>${esc((LEVELS_OF_FIT.find((l) => l[0] === Number(pr.min_score)) || [0, "Personnalisée"])[1])}</dd></div></dl></section>
-    <section class="panel" aria-labelledby="h-auth"><div class="panel-head"><h2 id="h-auth" style="font-size:16px">Ce que tu autorises</h2><a class="btn text" href="#/reglages/autorisations">Modifier</a></div>
-      <dl class="kv panel-pad"><div><dt>Mode d'envoi</dt><dd>${S.me.submit_mode === "validate" ? "Je donne le signal" : "Envoi automatique"}</dd></div>
-        <div><dt>Limite</dt><dd>${S.me.daily_limit} candidatures par jour</dd></div></dl></section>`;
+        <div><dt>Exigence</dt><dd>${esc((LEVELS_OF_FIT.find((l) => l[0] === Number(pr.min_score)) || [0, "Personnalisée"])[1])}</dd></div>
+        <div><dt>Envoi</dt><dd>${S.me.submit_mode === "validate" ? "À ton signal" : "Automatique"}, ${S.me.daily_limit} par jour au plus</dd></div></dl>
+      <div class="set-links"><a class="btn text" href="#/reglages/recherche">Modifier la recherche</a><a class="btn text" href="#/reglages/autorisations">Modifier l'envoi</a></div></section>`;
 
   const first = you[0], sentDay = S.dash.sent_last_24h, lim = S.me.daily_limit, ready = S.dash.applications?.awaiting_validation || 0;
   const nextTitle = first ? ({ login: `Saisis ton mot de passe sur ${host(first.offer.url)}`, captcha: `Une vérification t'attend sur ${host(first.offer.url)}`,
@@ -724,6 +718,7 @@ function viewHome() {
       <div class="row"><span id="pilot-l">${S.me.paused ? "Pilote en pause" : `Pilote : ${esc(ps.label.toLowerCase())}`}</span>
         <span class="switch"><input type="checkbox" id="pilot" role="switch" ${S.me.paused ? "" : "checked"} aria-labelledby="pilot-l"><span></span></span></div></aside></section>`;
   $app.innerHTML = shell("accueil", `<header class="page-head"><div><h1>Bonjour ${esc(S.me.profile.first_name)}</h1><p>${status}</p></div></header>
+    <div class="dash-journey">${journey()}</div>
     <div class="dash"><div class="dash-main enter">${hero}${main}</div><aside class="dash-side enter" aria-label="Résumé">${side}</aside></div>`);
   $app.querySelector("[data-launch]")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
@@ -733,10 +728,33 @@ function viewHome() {
       catch (x) { toast(x.message, "error"); }
     });
   });
+  const jr = $app.querySelector(".journey"), cur = jr?.querySelector("[aria-current=step]")?.parentElement;
+  if (jr && cur && jr.scrollWidth > jr.clientWidth) jr.scrollLeft = Math.max(0, cur.offsetLeft - 24);   // mobile : l'étape en cours visible
   $app.querySelector("[data-jump]")?.addEventListener("click", (e) => { e.preventDefault(); const t = document.getElementById(`todo-${e.currentTarget.dataset.jump}`); t?.scrollIntoView({ behavior: "smooth", block: "center" }); t?.querySelector("input, button")?.focus({ preventScroll: true }); });
   $app.querySelectorAll("[data-og-link]").forEach((a) => a.addEventListener("click", () => { UI.offerGroup = a.dataset.ogLink; }));
   $app.querySelectorAll("[data-g-link]").forEach((a) => a.addEventListener("click", () => { UI.appGroup = a.dataset.gLink; }));
   bindShell(); bindPilot(); bindActions();
+}
+
+// Le parcours, de gauche à droite : ce qui est fait (vert), où l'on en est (cobalt), ce qui vient. Chiffres réels, cliquables.
+function journey() {
+  const a = S.dash.applications || {}, p = S.me.profile, pr = S.me.preferences;
+  const prep = (a.matched || 0) + (a.preparing || 0), ready = (a.queued || 0) + (a.awaiting_validation || 0);
+  const live = (a.applying || 0) + (a.needs_user || 0) + (a.prefilled || 0) + (a.uncertain || 0), done = a.submitted || 0;
+  const steps = [
+    { key: "profil", label: "Profil", ok: p.has_cv && p.first_name, n: p.has_cv && p.first_name ? "Complet" : "À compléter", sub: p.has_cv ? "CV et coordonnées" : "CV à ajouter", href: "#/reglages/profil" },
+    { key: "criteres", label: "Critères", ok: pr.jobs.length > 0, n: pr.jobs.length, sub: pr.jobs.length > 1 ? "métiers ciblés" : "métier ciblé", href: "#/reglages/recherche" },
+    { key: "offres", label: "Offres retenues", ok: S.dash.relevant > 0, n: S.dash.relevant, sub: `sur ${plural(S.dash.offers, "trouvée", "trouvées")}${S.dash.unscored ? `, ${S.dash.unscored} en analyse` : ""}`, href: "#/offres", og: "good" },
+    { key: "dossiers", label: "Dossiers prêts", ok: ready + live + done > 0, n: ready, sub: prep ? `${prep} en préparation` : a.awaiting_validation ? "attendent ton signal" : "CV et lettre adaptés", href: "#/candidatures", g: "run" },
+    { key: "encours", label: "En cours", ok: done > 0 && !live, n: live, sub: a.needs_user || a.prefilled || a.uncertain ? `${(a.needs_user || 0) + (a.prefilled || 0) + (a.uncertain || 0)} à toi` : "dépôt par l'extension", href: "#/candidatures", g: live && (a.needs_user || a.prefilled || a.uncertain) ? "you" : "run" },
+    { key: "confirmees", label: "Confirmées", ok: done > 0, n: done, sub: done ? "avec preuve d'envoi" : "aucune pour l'instant", href: "#/candidatures", g: "sent" },
+  ];
+  const now = steps.findIndex((x) => !x.ok);
+  return `<nav aria-label="Ton parcours"><ol class="journey glass">${steps.map((x, i) => {
+    const state = i === now ? "now" : x.ok ? "done" : "todo";
+    return `<li data-state="${state}"><a href="${x.href}" ${x.og ? `data-og-link="${x.og}"` : ""} ${x.g ? `data-g-link="${x.g}"` : ""} ${state === "now" ? 'aria-current="step"' : ""}>
+      <span class="j-top"><span class="j-dot" aria-hidden="true">${state === "done" ? icon("check") : ""}</span>${x.label}</span>
+      <b class="${typeof x.n === "number" ? "" : "j-word"}">${x.n}</b><span class="j-sub">${esc(x.sub)}</span><span class="sr-only">${state === "done" ? " (fait)" : state === "now" ? " (étape en cours)" : ""}</span></a></li>`; }).join("")}</ol></nav>`;
 }
 
 // Dernière recherche et état de chaque source : configurée, en panne (avec la raison), ou pas encore branchée.
