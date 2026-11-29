@@ -307,7 +307,8 @@ function fieldError(form, msg, focusSel) {
 const CONTRACTS = [["cdi", "CDI"], ["cdd", "CDD"], ["stage", "Stage"], ["alternance", "Alternance"], ["freelance", "Freelance"]];
 const LEVELS_OF_FIT = [[60, "Large", "Postuler aussi aux offres possibles. Plus de volume, moins de précision."], [70, "Équilibrée", "Les offres pertinentes et très pertinentes."], [80, "Stricte", "Seulement les offres très proches de ton profil."]];
 function prefsFields(p) {
-  return `${tagsField("jobs", "Métiers recherchés", p.jobs, "Ex. contrôleur de gestion, puis Entrée", "Un métier par étiquette : chacun fait l'objet de sa propre recherche.")}
+  return `<p class="caption" style="margin:0">Métiers, lieux, contrats et mots à éviter sont <b>obligatoires</b> : une offre qui sort de ces critères n'est jamais retenue. La date de disponibilité et l'exigence guident le classement.</p>
+    ${tagsField("jobs", "Métiers recherchés", p.jobs, "Ex. contrôleur de gestion, puis Entrée", "Un métier par étiquette : chacun fait l'objet de sa propre recherche.")}
     ${tagsField("locations", "Lieux", p.locations, "Ex. Lyon, Télétravail", "Écris « France » pour tout le pays.")}
     <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="label" style="margin-bottom:6px">Contrats</legend><div class="chips">
       ${CONTRACTS.map(([v, l]) => `<label class="chip"><input type="checkbox" name="contracts" value="${v}" ${p.contracts.includes(v) ? "checked" : ""}><span>${l}</span></label>`).join("")}
@@ -353,7 +354,13 @@ function bindCv(onDone) {
     err.textContent = "";
     if (!file || file.type !== "application/pdf") { err.textContent = "Choisis un fichier PDF."; return; }
     label.textContent = "Lecture du CV…"; drop.setAttribute("aria-busy", "true");
-    try { const form = new FormData(); form.append("file", file); await api("/api/profile/cv", { method: "POST", form }); S.me.profile.has_cv = true; onDone(); }
+    try {
+      const form = new FormData(); form.append("file", file);
+      const r = await api("/api/profile/cv", { method: "POST", form });
+      Object.assign(S.me.profile, r.filled_from_cv || {}, { has_cv: true });
+      UI.fromCv = Object.keys(r.filled_from_cv || {});
+      onDone();
+    }
     catch (x) { err.textContent = x.message; label.textContent = before; drop.removeAttribute("aria-busy"); }
   };
   input.addEventListener("change", () => send(input.files[0]));
@@ -461,7 +468,7 @@ function viewStart(step = firstStep()) {
   ][step];
   const body = [
     () => cvDrop(false),
-    () => identityFields(S.me.profile),
+    () => `${(UI.fromCv || []).length ? `<p class="notice info" style="margin:0"><span class="tile blue" aria-hidden="true">${icon("file")}</span><span><b>Repris de ton CV</b><br><span class="muted">${UI.fromCv.map((k) => ({ first_name: "prénom", last_name: "nom", contact_email: "e-mail", phone: "téléphone", linkedin_url: "LinkedIn" }[k] || k)).join(", ")}. Vérifie-les : ils seront saisis tels quels dans les formulaires.</span></span></p>` : ""}${identityFields(S.me.profile)}`,
     () => prefsFields(S.me.preferences),
     () => consentFields(),
     () => `${readiness()}<div class="panel panel-pad">${extensionBlock()}</div>`,

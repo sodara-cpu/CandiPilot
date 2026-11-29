@@ -20,6 +20,8 @@ with sync_playwright() as p:
     expect(pg.locator("h1")).to_have_text("Ton CV")
     pg.set_input_files("#cv", "/tmp/candipilot_cv.pdf")
     expect(pg.locator("h1")).to_have_text("Tes coordonnées")
+    print("  repris du CV :", pg.input_value("[name=first_name]"), pg.input_value("[name=last_name]"), pg.input_value("[name=contact_email]"))
+    pg.fill("[name=first_name]", "")
     pg.click("button[type=submit]")
     expect(pg.locator(".form-error")).to_have_text("Ton prénom est nécessaire.")
     pg.fill("#i-fn", "Inès"); pg.fill("#i-ln", "Morel"); pg.click("button[type=submit]")

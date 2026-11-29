@@ -135,8 +135,14 @@ async def upload_cv(file: UploadFile = File(...), db: Session = Depends(get_db, 
     doc = Document(user_id=user.id, kind="cv", filename=(file.filename or "CV.pdf")[:250], content=data)
     db.add(doc)
     db.flush()
-    user.profile.cv_document_id, user.profile.cv_text = doc.id, text
-    return {"document_id": doc.id, "characters": len(text)}
+    p = user.profile
+    p.cv_document_id, p.cv_text = doc.id, text
+    # Coordonnées reprises du CV pour les champs encore vides : le candidat les vérifie à l'étape suivante.
+    found = documents.extract_contact(text)
+    filled = {k: v for k, v in found.items() if not getattr(p, k, "")}
+    for k, v in filled.items():
+        setattr(p, k, v[:300])
+    return {"document_id": doc.id, "characters": len(text), "filled_from_cv": filled}
 
 
 class PrefsIn(BaseModel):

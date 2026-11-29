@@ -95,3 +95,33 @@ def render_letter(text: str, candidate: dict, offer: dict) -> bytes:
              Spacer(1, 12)]
     story += [x for para in text.split("\n\n") for x in (_p(para), Spacer(1, 6))]
     return _doc(story)
+
+
+# ---------------------------------------------------------------- coordonnées lues dans le CV
+
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_PHONE = re.compile(r"(?:\+33\s?|0)[1-9](?:[\s.-]?\d{2}){4}|\+\d{1,3}(?:[\s.-]?\d{1,4}){3,5}")
+_LINKEDIN = re.compile(r"(?:https?://)?(?:[a-z]{2,3}\.)?linkedin\.com/in/[\w%-]+/?", re.I)
+_NOT_NAME = re.compile(r"\b(curriculum|vitae|cv|resume|résumé|profil|profile|expériences?|experience|formation|education|"
+                       r"compétences|skills|contact|analyste|analyst|ingénieur|engineer|manager|stagiaire|intern|étudiant)\b", re.I)
+_NAME = re.compile(r"^[A-ZÀ-ÖØ-Þ][\w'’À-ÿ-]+(?:\s+[A-ZÀ-ÖØ-Þ][\w'’À-ÿ-]+){1,3}$")
+
+
+def extract_contact(text: str) -> dict:
+    """Coordonnées présentes telles quelles dans le CV (aucune déduction) : à faire vérifier par le candidat."""
+    head = "\n".join(text.splitlines()[:25])
+    out: dict[str, str] = {}
+    if m := _EMAIL.search(head) or _EMAIL.search(text):
+        out["contact_email"] = m.group(0).rstrip(".")
+    if m := _PHONE.search(head):
+        out["phone"] = " ".join(m.group(0).split())
+    if m := _LINKEDIN.search(text):
+        u = m.group(0)
+        out["linkedin_url"] = u if u.startswith("http") else "https://" + u
+    for line in (l.strip() for l in head.splitlines()):
+        if _NAME.match(line) and not _EMAIL.search(line) and len(line) <= 60 and not _NOT_NAME.search(line):
+            parts = line.split()
+            if all(p.isupper() for p in parts[1:]) or len(parts) == 2:
+                out["first_name"], out["last_name"] = parts[0].title(), " ".join(parts[1:]).title()
+                break
+    return out
