@@ -126,6 +126,10 @@ def test_question_sans_reponse_puis_memorisee(client, sent, monkeypatch, fake_so
     page = dict(FORM, elements=FORM["elements"][:-1] + [
         {"id": "q1", "tag": "input", "type": "text", "label": "Prétentions salariales", "required": True}, FORM["elements"][-1]])
     r = client.post("/api/agent/step", headers=ext, json={"application_id": aid, "snapshot": page}).json()
+    # Les règles Greenhouse remplissent les champs standard, puis Claude reprend la question qu'elles ne savent pas traiter.
+    assert r["status"] == "applying" and {a["target"] for a in r["actions"]} >= {"e1", "e2", "e3"}
+    page = dict(page, elements=[dict(e, value="x") if e["id"] in ("e1", "e2", "e3", "e4") else e for e in page["elements"]])
+    r = client.post("/api/agent/step", headers=ext, json={"application_id": aid, "snapshot": page}).json()
     assert r["status"] == "needs_user"
     a = client.get(f"/api/applications/{aid}").json()
     assert a["needs_user_reason"] == "question" and a["needs_user_detail"] == "Prétentions salariales"
@@ -446,6 +450,8 @@ FORMPAGE = {"url": "https://boards.greenhouse.io/acme/jobs/1/apply", "title": "C
 
 
 def _screen_job(client, monkeypatch, fake_sources, email):
+    from candipilot.config import get_settings
+    monkeypatch.setattr(get_settings(), "agent_mode", "screen")      # mode écran imposé (réglage « screen »)
     ext = _signup(client, email)
     _discover(client, monkeypatch, fake_sources)
     job = client.get("/api/agent/next?v=3.0.0", headers=ext).json()["job"]

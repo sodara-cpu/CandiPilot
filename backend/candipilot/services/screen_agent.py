@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
 from ..models import AppStatus, Application, User, now
-from . import agent, pipeline, sites
+from . import agent, pipeline, sites, usage
 from .agent import MAX_ATTEMPT, _need_user, _stop, sent_today
 from .brain import COMPUTER_MEMBERS, get_brain
 from .sites import SiteLevel
@@ -156,7 +156,8 @@ def step(db: Session, user: User, app: Application, payload: dict) -> dict:
         app.agent_session = None
         return _stop(app, "failed", app.error, keep_tab=True)
 
-    blocks = get_brain().screen_turn(_prune(msgs), {**payload, "candidate": pipeline.candidate_dict(user), "submit_allowed": allowed})
+    with usage.track(db, user.id, "screen", application_id=app.id):
+        blocks = get_brain().screen_turn(_prune(msgs), {**payload, "candidate": pipeline.candidate_dict(user), "submit_allowed": allowed})
     msgs.append({"role": "assistant", "content": blocks})
     app.agent_session = session
     thought = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()

@@ -54,7 +54,16 @@ class StepIn(BaseModel):
 
 @router.post("/step")
 def step(body: StepIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(extension_user)):
-    return agent.step(db, user, _own(db, user, body.application_id), body.snapshot)
+    from ..services import pipeline
+    from ..services.brain import BrainUnavailable
+    a = _own(db, user, body.application_id)
+    try:
+        return agent.step(db, user, a, body.snapshot)
+    except BrainUnavailable as e:        # crédit ou clé : on rend la main sans compter d'échec, reprise automatique
+        pipeline.flag_brain_issue(db, user.id, e.cause)
+        if a.status == pipeline.AppStatus.applying:
+            pipeline.transition(db, a, pipeline.AppStatus.queued, f"{pipeline.SERVICE_PAUSED} : reprise automatique plus tard")
+        return {"actions": [], "stop": True, "status": "queued", "message": f"{pipeline.SERVICE_PAUSED} : la candidature reprendra plus tard."}
 
 
 @router.post("/watch")

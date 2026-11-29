@@ -19,7 +19,9 @@ class Settings(BaseSettings):
     anthropic_api_key: str = Field("", alias="ANTHROPIC_API_KEY")
     fake_llm: bool = Field(False, alias="CANDIPILOT_FAKE_LLM")
     model_fast: str = Field("claude-haiku-5-5", alias="CANDIPILOT_MODEL_FAST")    # matching (volume)
-    model_smart: str = Field("claude-sonnet-5-5", alias="CANDIPILOT_MODEL_SMART")  # CV, lettre, agent navigateur
+    model_smart: str = Field("claude-sonnet-5-5", alias="CANDIPILOT_MODEL_SMART")  # CV, lettre, agent en secours
+    model_agent: str = Field("claude-haiku-5-5", alias="CANDIPILOT_MODEL_AGENT")   # agent texte : premier essai
+    prices: str = Field("", alias="CANDIPILOT_PRICES")   # surcharge des tarifs, ex. « haiku=0.10/0.50,sonnet=2/10 »
 
     # Sources d'offres (API officielles).
     france_travail_client_id: str = Field("", alias="FRANCE_TRAVAIL_CLIENT_ID")
@@ -28,7 +30,11 @@ class Settings(BaseSettings):
     adzuna_app_key: str = Field("", alias="ADZUNA_APP_KEY")
     # Lire les portails ATS du catalogue d'entreprises (désactivé en test : pas de réseau).
     catalog_sources: bool = Field(True, alias="CANDIPILOT_CATALOG_SOURCES")
-    agent_mode: str = Field("screen", alias="CANDIPILOT_AGENT_MODE")          # screen (captures) | text (liste d'éléments)
+    # auto : règles des ATS connus, puis Claude Haiku en mode texte, puis Sonnet, puis mode écran si besoin (le moins cher).
+    # screen : toujours le mode écran (captures, Sonnet). text : mode texte sans passage au mode écran.
+    agent_mode: str = Field("auto", alias="CANDIPILOT_AGENT_MODE")
+    # Domaines supplémentaires traités par les règles des ATS (ex. page carrières qui reprend un formulaire Lever).
+    rules_hosts: str = Field("", alias="CANDIPILOT_RULES_HOSTS")
     model_screen: str = Field("claude-sonnet-5-5", alias="CANDIPILOT_MODEL_SCREEN")
     model_screen_fallback: str = Field("claude-opus-5-5", alias="CANDIPILOT_MODEL_SCREEN_FALLBACK")
     careers_sites: bool = Field(True, alias="CANDIPILOT_CAREERS_SITES")   # sites carrières des banques

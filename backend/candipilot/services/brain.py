@@ -16,6 +16,7 @@ import re
 from typing import Any, Protocol
 
 from ..config import Settings, get_settings
+from . import usage
 
 log = logging.getLogger("candipilot.brain")
 
@@ -33,7 +34,7 @@ class Brain(Protocol):
     def match(self, candidate: dict, prefs: dict, offer: dict) -> dict: ...
     def tailor_cv(self, cv_text: str, offer: dict) -> dict: ...
     def write_letter(self, candidate: dict, cv_text: str, template: str, offer: dict) -> str: ...
-    def next_actions(self, context: dict, snapshot: dict, screenshot: str = "") -> dict: ...
+    def next_actions(self, context: dict, snapshot: dict, screenshot: str = "", model: str = "") -> dict: ...
 
 
 # ---------------------------------------------------------------- schémas des sorties
@@ -219,6 +220,7 @@ class ClaudeBrain:
             raise BrainUnavailable("key", str(e)) from e
         except anthropic.NotFoundError as e:
             raise BrainUnavailable("model", f"{model}: {e}") from e
+        usage.record(model, getattr(msg, "usage", None))
         for block in msg.content:
             if getattr(block, "type", "") == "tool_use":
                 return dict(block.input)
@@ -248,15 +250,16 @@ class ClaudeBrain:
                          {"candidat": candidate, "cv": cv_text, "lettre_reference": template, "offre": offer}, 1500)
         return out["body"].replace("—", ",").strip()
 
-    def next_actions(self, context: dict, snapshot: dict, screenshot: str = "") -> dict:
+    def next_actions(self, context: dict, snapshot: dict, screenshot: str = "", model: str = "") -> dict:
+        model = model or self.s.model_smart
         data = json.dumps({"contexte": context, "page": snapshot}, ensure_ascii=False)
         if not screenshot:
-            return self._call(self.s.model_smart, AGENT_SYSTEM, ACTION_TOOL, data, 2000)
+            return self._call(model, AGENT_SYSTEM, ACTION_TOOL, data, 2000)
         head, _, b64 = screenshot.partition(",")
         media = "image/png" if "png" in head else "image/jpeg"
         content = [{"type": "image", "source": {"type": "base64", "media_type": media, "data": b64}},
                    {"type": "text", "text": data}]
-        return self._call(self.s.model_smart, AGENT_SYSTEM, ACTION_TOOL, content, 2000)
+        return self._call(model, AGENT_SYSTEM, ACTION_TOOL, content, 2000)
 
 
 # ---------------------------------------------------------------- cerveau simulé (tests, démo sans clé)
@@ -289,7 +292,7 @@ class FakeBrain:
         return (f"Madame, Monsieur,\n\nJe vous adresse ma candidature au poste de {offer.get('title')} chez "
                 f"{offer.get('company')}.\n\nJe vous prie d'agréer mes salutations distinguées.\n\n{name}")
 
-    def next_actions(self, context: dict, snapshot: dict, screenshot: str = "") -> dict:
+    def next_actions(self, context: dict, snapshot: dict, screenshot: str = "", model: str = "") -> dict:
         sig = snapshot.get("signals") or {}
         text = (snapshot.get("text") or "").lower()
         els = snapshot.get("elements") or []
@@ -425,6 +428,16 @@ def _blocks(msg) -> list[dict]:
     return out
 
 
+def _cached(messages: list[dict]) -> list[dict]:
+    """Cache de prompt : la conversation déjà envoyée est relue au dixième du prix au tour suivant.
+    Le marqueur est posé sur une copie du dernier message (jamais enregistré dans la session)."""
+    if not messages or not isinstance(messages[-1].get("content"), list) or not messages[-1]["content"]:
+        return messages
+    last = {**messages[-1], "content": [dict(b) for b in messages[-1]["content"]]}
+    last["content"][-1]["cache_control"] = {"type": "ephemeral"}
+    return messages[:-1] + [last]
+
+
 def _screen_turn(self, messages: list[dict], payload: dict) -> list[dict]:
     """Un tour de la conversation « écran » : renvoie les blocs de la réponse de Claude (texte, tool_use)."""
     import anthropic
@@ -432,10 +445,24 @@ def _screen_turn(self, messages: list[dict], payload: dict) -> list[dict]:
     models = [m for m in (s.model_screen, s.model_screen_fallback) if m and m not in self._no_screen]
     if not models:
         raise BrainUnavailable("model", "aucun modèle ne prend en charge le mode écran")
+
+    def create(model):
+        if self._no_cache:
+            return self.client.messages.create(model=model, max_tokens=2500, system=SCREEN_SYSTEM,
+                                               tools=SCREEN_TOOLS, messages=messages)
+        try:
+            return self.client.messages.create(model=model, max_tokens=2500, tools=SCREEN_TOOLS, messages=_cached(messages),
+                                               system=[{"type": "text", "text": SCREEN_SYSTEM, "cache_control": {"type": "ephemeral"}}])
+        except anthropic.BadRequestError as e:
+            if "cache" not in str(e).lower():
+                raise
+            ClaudeBrain._no_cache = True              # cache refusé : on continue sans
+            return create(model)
+
     for model in models:
         try:
-            msg = self.client.messages.create(model=model, max_tokens=2500, system=SCREEN_SYSTEM,
-                                              tools=SCREEN_TOOLS, messages=messages)
+            msg = create(model)
+            usage.record(model, getattr(msg, "usage", None))
             return _blocks(msg)
         except anthropic.BadRequestError as e:
             text = str(e)
@@ -444,8 +471,8 @@ def _screen_turn(self, messages: list[dict], payload: dict) -> list[dict]:
             if "signature" in text and "thinking" in text:     # réflexion liée à un ancien état : on la retire, on réessaie
                 from .screen_agent import strip_thinking
                 strip_thinking(messages)
-                msg = self.client.messages.create(model=model, max_tokens=2500, system=SCREEN_SYSTEM,
-                                                  tools=SCREEN_TOOLS, messages=messages)
+                msg = create(model)
+                usage.record(model, getattr(msg, "usage", None))
                 return _blocks(msg)
             if "computer_toolset" in text or "toolset" in text or "not supported" in text:
                 self._no_screen.add(model)       # ce modèle ne connaît pas l'outil : modèle suivant
@@ -461,6 +488,7 @@ def _screen_turn(self, messages: list[dict], payload: dict) -> list[dict]:
 
 ClaudeBrain.screen_turn = _screen_turn
 ClaudeBrain._no_screen = set()
+ClaudeBrain._no_cache = False
 
 _SUBMIT_WORDS = re.compile(r"envoyer|soumettre|submit|send application|valider ma candidature|postuler maintenant", re.I)
 _APPLY_WORDS = re.compile(r"postuler|apply|candidater|je postule", re.I)

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import AppStatus, Application, Event, Offer, Task, User, now
 from ..security import current_user
-from ..services import agent, discovery, pipeline, queue
+from ..services import agent, discovery, pipeline, queue, usage
 from ..services.pipeline import TransitionError
 
 router = APIRouter(prefix="/api", tags=["candidatures"])
@@ -209,8 +209,20 @@ def _own(db: Session, user: User, app_id: int) -> Application:
 def application(app_id: int, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     a = _own(db, user, app_id)
     events = db.scalars(select(Event).where(Event.application_id == a.id).order_by(Event.id)).all()
-    return _app(a) | {"letter_text": a.letter_text, "events": [
+    out = _app(a) | {"letter_text": a.letter_text, "events": [
         {"kind": e.kind, "message": e.message, "data": e.data, "at": e.created_at.isoformat()} for e in events]}
+    if pipeline.is_admin(user):          # coût réel de Claude : visible de l'exploitant seulement
+        out["cost"] = usage.for_application(db, a)
+    return out
+
+
+@router.get("/usage")
+def usage_summary(days: int = 30, everyone: int = 0, db: Session = Depends(get_db, scope="function"),
+                  user: User = Depends(current_user)):
+    """Consommation de Claude sur la période (exploitant) : la sienne, ou celle de tous les comptes."""
+    if not pipeline.is_admin(user):
+        raise HTTPException(403, "Réservé à l'exploitant.")
+    return usage.summary(db, None if everyone else user.id, max(1, min(days, 365)))
 
 
 class ResumeIn(BaseModel):

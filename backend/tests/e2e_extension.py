@@ -266,7 +266,7 @@ def main() -> int:
             for _ in range(120):
                 a = c.get(f"/api/applications/{aid}").json()
                 if a["status"] in ("prefilled", "submitted", "failed", "uncertain", "needs_user"):
-                    time.sleep(1)
+                    time.sleep(4)      # mode texte : le statut change avant que l'extension ait fini de remplir la page
                     filled = sw.evaluate("""async () => { const [t] = await chrome.tabs.query({ url: 'http://127.0.0.1/apply*' });
                       if (!t) return null; const [r] = await chrome.scripting.executeScript({ target: { tabId: t.id },
                       func: () => [document.getElementById('fn').value, document.getElementById('cv').files.length] }); return r.result; }""")

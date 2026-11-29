@@ -16,6 +16,8 @@ Garde-fous appliqués ICI, quoi que réponde Claude :
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from datetime import datetime, timedelta
 
@@ -24,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import AppStatus, Application, Event, Offer, SiteLevel, SubmitMode, User, now
-from . import pipeline, queue, sites
+from . import ats_rules, pipeline, queue, sites, usage
 from .brain import get_brain
 
 FINAL_SUBMIT = re.compile(r"(envoyer|soumettre|valider)\s+(ma\s+|la\s+)?candidature|^\s*(submit|send)(\s+application)?\s*$|"
@@ -156,10 +158,14 @@ def next_job(db: Session, user: User, reads: bool = False) -> dict | None:
     if not app:
         return read_job(db, user) if reads else None
     pipeline.transition(db, app, AppStatus.applying, "Prise en charge par l'extension")
-    app.proof = {**app.proof, "attempt_started": now().isoformat()}
     url = form_url(app.proof.get("resume_url") or app.offer.url)
+    # Nouvelle tentative : on repart du niveau le moins cher (règles sur les ATS connus, sinon Claude Haiku).
+    app.proof = {**app.proof, "attempt_started": now().isoformat(), "tier": first_tier(url), "last_fp": ""}
     v3 = tuple(int(x) for x in re.findall(r"\d+", user.extension_version or "")[:3] or [0]) >= (3, 0, 0)
     mode = "screen" if v3 and get_settings().agent_mode == "screen" else "text"
+    if mode == "screen":
+        app.proof = {**app.proof, "tier": "screen"}
+        _path(app, "screen")
     if mode == "screen":
         app.agent_session = None      # nouvelle tentative : nouvelle conversation
     return {"kind": "apply", "mode": mode, "application_id": app.id, "url": url, "company": app.offer.company, "title": app.offer.title,
@@ -214,6 +220,122 @@ def _need_user(db: Session, user: User, app: Application, reason: str, detail: s
                  keep_tab=reason in ("login", "captcha"))
 
 
+# ---------------------------------------------------------------- choix du « cerveau » à chaque étape
+# Du moins cher au plus sûr : règles des ATS connus (gratuit) → Claude Haiku → Claude Sonnet → mode écran.
+# On monte d'un cran dès qu'un niveau hésite, se trompe d'élément, ne fait plus avancer la page, ou veut envoyer
+# un formulaire incomplet. Une fois monté, on y reste jusqu'à la fin de la tentative.
+TIERS = ("rules", "fast", "smart", "screen")
+
+
+def first_tier(url: str) -> str:
+    return "rules" if ats_rules.supports(url) else "fast"
+
+
+def can_switch_screen(user: User) -> bool:
+    v = tuple(int(x) for x in re.findall(r"\d+", user.extension_version or "")[:3] or [0])
+    return get_settings().agent_mode == "auto" and v >= (3, 1, 0)
+
+
+def _path(app: Application, tier: str) -> None:
+    path = list(app.proof.get("agent_path") or [])
+    if not path or path[-1] != tier:
+        app.proof = {**app.proof, "agent_path": (path + [tier])[-12:]}
+
+
+def fingerprint(snapshot: dict) -> str:
+    els = [(e.get("id"), e.get("value")) for e in snapshot.get("elements") or []]
+    raw = json.dumps([snapshot.get("url", ""), els, (snapshot.get("text") or "")[:3000]], ensure_ascii=False)
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def _is_required(e: dict) -> bool:
+    return bool(e.get("required")) or (e.get("label") or "").rstrip().endswith(("*", "✱"))
+
+
+def empty_required(snapshot: dict, actions: list[dict]) -> list[dict]:
+    """Champs obligatoires encore vides une fois les actions de l'étape faites."""
+    done = {a.get("target") for a in actions or []}
+    radios_ok = {e.get("name") for e in snapshot.get("elements") or [] if e.get("type") == "radio" and (e.get("value") or e.get("id") in done)}
+    out = []
+    for e in snapshot.get("elements") or []:
+        if e.get("tag") not in ("input", "textarea", "select") or e.get("type") in ("submit", "button", "hidden", "password"):
+            continue
+        if e.get("type") == "radio" and e.get("name") in radios_ok:
+            continue
+        if _is_required(e) and not e.get("value") and e.get("id") not in done:
+            out.append(e)
+    return out
+
+
+def hesitation(decision: dict, snapshot: dict, elements: dict) -> str:
+    """Raison de ne pas suivre la décision d'un niveau économique (règles ou Haiku), sinon chaîne vide."""
+    nxt, state = decision.get("next", "continue"), decision.get("page_state", "other")
+    acts = decision.get("actions") or []
+    if nxt in ("need_user", "give_up") and state not in ("login_required", "captcha"):
+        return "hésite (question ou abandon)"
+    if any(a.get("type") != "click_at" and a.get("target") not in elements for a in acts):
+        return "élément introuvable"
+    if nxt == "done":
+        conf = ats_rules.norm(decision.get("confirmation_text") or "")[:60]
+        if not conf or conf not in ats_rules.norm(snapshot.get("text") or ""):
+            return "confirmation non vérifiée sur la page"
+    if nxt == "submit":
+        if decision.get("submit_target") not in elements:
+            return "bouton d'envoi introuvable"
+        if empty_required(snapshot, acts):
+            return "champ obligatoire encore vide"
+    if nxt == "continue" and not acts:
+        return "aucune action"
+    return ""
+
+
+def _ask(db: Session, user: User, app: Application, ctx: dict, trimmed: dict, screenshot: str, model: str) -> dict:
+    with usage.track(db, user.id, "agent", application_id=app.id):
+        return get_brain().next_actions(ctx, trimmed, screenshot, model=model)
+
+
+def _decide(db: Session, user: User, app: Application, level: SiteLevel, snapshot: dict, screenshot: str,
+            elements: dict) -> tuple[dict, str]:
+    s = get_settings()
+    ctx, trimmed = _context(user, app, level), _trim(snapshot)
+    tier = app.proof.get("tier") or first_tier(snapshot.get("url") or app.offer.url)
+    if tier == "screen":
+        tier = "smart"
+    fp = fingerprint(trimmed)
+    stalled = fp == app.proof.get("last_fp")
+    app.proof = {**app.proof, "last_fp": fp}
+    why = ""
+    if screenshot:
+        tier = "smart"                                    # Claude regarde la page : seul Sonnet reçoit la capture
+    elif stalled and tier in ("rules", "fast"):
+        why, tier = "la page n'avance plus", ("fast" if tier == "rules" else "smart")
+
+    if tier == "rules":
+        d = ats_rules.decide(ctx, trimmed)
+        if d is not None and not (why := hesitation(d, trimmed, elements)):
+            handoff = d.pop("handoff", False)
+            app.proof = {**app.proof, "tier": "fast" if handoff else "rules"}
+            _path(app, "rules")
+            return d, "rules"
+        why = why or "page hors des règles"
+        tier = "fast"
+    if tier == "fast":
+        if why:
+            pipeline.journal(db, user.id, "agent_step", f"Claude Haiku prend le relais : {why}", app.id, state="escalate", tier="fast")
+        d = _ask(db, user, app, ctx, trimmed, "", s.model_agent)
+        why = hesitation(d, trimmed, elements)
+        if not why:
+            app.proof = {**app.proof, "tier": "fast"}
+            _path(app, "fast")
+            return d, "fast"
+        tier = "smart"
+    if why:
+        pipeline.journal(db, user.id, "agent_step", f"Claude Sonnet prend le relais : {why}", app.id, state="escalate", tier="smart")
+    app.proof = {**app.proof, "tier": "smart"}
+    _path(app, "smart")
+    return _ask(db, user, app, ctx, trimmed, screenshot, s.model_smart), "smart"
+
+
 def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
     if (p := paused_stop(db, user, app)):
         return p
@@ -247,7 +369,7 @@ def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
     if screenshot:
         app.proof = {**app.proof, "vision_calls": vision_used + 1}
     elements = {e["id"]: e for e in snapshot.get("elements") or [] if e.get("id")}
-    decision = get_brain().next_actions(_context(user, app, level), _trim(snapshot), screenshot)
+    decision, tier = _decide(db, user, app, level, snapshot, screenshot, elements)
     state, nxt = decision.get("page_state", "other"), decision.get("next", "continue")
     stuck_again = bool(app.agent_memory) and app.agent_memory[-1].get("url") == url[:200] \
         and app.agent_memory[-1].get("idle") and not decision.get("actions") and nxt == "continue"
@@ -255,7 +377,17 @@ def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
                                              "idle": not decision.get("actions"), "vision": bool(screenshot),
                                              "thought": (decision.get("thought") or "")[:200]}])[-12:]
     pipeline.journal(db, user.id, "agent_step", decision.get("thought", ""), app.id, state=state, next=nxt, url=url[:300],
-                     vision=bool(screenshot))
+                     vision=bool(screenshot), tier=tier)
+
+    # Perdu même avec Claude Sonnet : on passe au mode écran (vraie souris, vrai clavier) si l'extension le permet.
+    lost = state not in VISION_STATES and ((nxt in ("need_user", "give_up") and not decision.get("actions")) or stuck_again)
+    if lost and can_switch_screen(user) and (vision_used >= 1 or not can_see):
+        app.agent_session = None
+        app.proof = {**app.proof, "tier": "screen"}
+        _path(app, "screen")
+        pipeline.journal(db, user.id, "agent_step", "Passage au mode écran", app.id, state="screen", tier="screen")
+        return {"actions": [], "stop": False, "status": "applying", "switch": "screen",
+                "message": "Je passe en mode écran pour finir cette page."}
 
     # Perdu sur la page (élément introuvable, rien à faire) : avant de solliciter le candidat, Claude regarde la page.
     if (not screenshot and can_see and vision_used < MAX_VISION and state not in VISION_STATES
@@ -325,12 +457,26 @@ def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
 
 
 def watch(db: Session, user: User, app: Application, snapshot: dict) -> dict:
-    """Site « prefill » : l'extension surveille l'onglet après le clic de l'utilisateur, pour lire la confirmation."""
+    """Site « prefill » : l'extension surveille l'onglet après le clic de l'utilisateur, pour lire la confirmation.
+    Elle envoie la page toutes les 4 secondes : Claude (Haiku) n'est consulté que si la page a changé, et pas du tout
+    quand la phrase de confirmation est reconnue directement."""
     if app.status != AppStatus.prefilled:
         return _stop(app, app.status.value, "")
-    decision = get_brain().next_actions(_context(user, app, SiteLevel.prefill) | {"mode": "watch_confirmation"}, _trim(snapshot))
-    text = (decision.get("confirmation_text") or "").strip()
-    if decision.get("next") == "done" and text:
+    trimmed = _trim(snapshot)
+    raw = snapshot.get("text") or ""
+    text = next((l.strip() for l in raw.splitlines() if ats_rules.CONFIRM.search(ats_rules.norm(l))), "")
+    if not text:
+        fp = fingerprint(trimmed)
+        if fp == app.proof.get("watch_fp"):
+            return {"actions": [], "stop": False, "status": "prefilled", "wait": True}
+        app.proof = {**app.proof, "watch_fp": fp}
+        with usage.track(db, user.id, "watch", application_id=app.id):
+            decision = get_brain().next_actions(_context(user, app, SiteLevel.prefill) | {"mode": "watch_confirmation"}, trimmed,
+                                                model=get_settings().model_agent)
+        cand = (decision.get("confirmation_text") or "").strip()
+        if decision.get("next") == "done" and cand and ats_rules.norm(cand)[:60] in ats_rules.norm(raw):
+            text = cand
+    if text:
         app.proof = {**app.proof, "url": snapshot.get("url", ""), "confirmation_text": text[:1000], "at": now().isoformat()}
         pipeline.transition(db, app, AppStatus.submitted, "Envoyée par l'utilisateur (confirmation lue)")
         pipeline.after_submitted(db, user, app)

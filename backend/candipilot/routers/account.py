@@ -340,6 +340,7 @@ def me(user: User = Depends(current_user)):
         seen = seen.replace(tzinfo=timezone.utc)
     return {"id": user.id, "email": user.email, "submit_mode": user.submit_mode.value, "daily_limit": user.daily_limit,
             "email_verified": bool(user.email_verified_at), "mail_enabled": mail_enabled(), "lang": i18n.lang_of(user),
+            "admin": pipeline.is_admin(user),
             "tracker": {"configured": bool(user.tracker_url)},
             "extension": {"seen_at": seen.isoformat() if seen else None, "version": user.extension_version or "",
                           "connected": bool(seen and (datetime.now(timezone.utc) - seen).total_seconds() < 330)},

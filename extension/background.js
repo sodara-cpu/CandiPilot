@@ -139,6 +139,7 @@ async function drive(tab, job, files) {   // `tab` peut changer : suite ouverte 
       const s2 = shot ? { ...s, screenshot: shot.image, screenshot_w: shot.width } : { ...s, capabilities: [] };
       r = await api('/api/agent/step', { application_id: job.application_id, snapshot: s2 });
     }
+    if (r.switch === 'screen') return driveScreen(tab, job, files);   // page trop difficile en mode texte : vraie souris, vrai clavier
     if (r.actions?.length) {
       const before = Date.now();
       await inPage(tab.id, (a, f) => window.__candipilot.run(a, f), [r.actions, files]).catch((e) => {

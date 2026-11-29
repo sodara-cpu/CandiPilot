@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import (AppStatus, Application, Document, Event, Offer, SiteLevel, SubmitMode, User, now)
-from . import discovery, documents, notify, queue, sites
+from . import discovery, documents, notify, queue, sites, usage
 from .brain import BrainUnavailable, get_brain
 
 log = logging.getLogger("candipilot.pipeline")
@@ -162,7 +162,9 @@ def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> 
     removed = {g.get("fp") for g in gone}          # offres retirées par l'utilisateur : jamais réimportées
     known |= {g.get("url") for g in gone if g.get("url")}
     stats: list[dict] = []
-    postings, errors = discovery.search_all(prefs, get_settings(), sources, search_terms(prefs["jobs"]), known, stats)
+    with usage.track(db, user.id, "terms"):
+        terms = search_terms(prefs["jobs"])
+    postings, errors = discovery.search_all(prefs, get_settings(), sources, terms, known, stats)
     new = 0
     for p in postings:
         if new >= MAX_NEW_PER_RUN:
@@ -257,8 +259,9 @@ def run_match(db: Session, user: User, offer: Offer) -> Application | None:
     if _matches_today(db, user.id) >= get_settings().llm_daily_matches:
         queue.enqueue(db, "match", {"offer_id": offer.id}, user.id, dedupe_key=f"match:{offer.id}:later", delay_s=6 * 3600)
         return None
-    res = get_brain().match(candidate_dict(user) | {"cv": (user.profile.cv_text if user.profile else "")[:6000]},
-                            prefs, offer_dict(offer))
+    with usage.track(db, user.id, "match", offer_id=offer.id):
+        res = get_brain().match(candidate_dict(user) | {"cv": (user.profile.cv_text if user.profile else "")[:6000]},
+                                prefs, offer_dict(offer))
     offer.score = max(0, min(100, int(res.get("score", 0))))
     offer.score_reasons = {k: res.get(k) for k in ("reasons", "gaps", "dealbreaker")}
     journal(db, user.id, "match", f"{offer.title} · {offer.company} : {offer.score}/100", offer_id=offer.id)
@@ -288,7 +291,9 @@ def run_prepare(db: Session, user: User, app: Application) -> None:
         transition(db, app, AppStatus.skipped, f"Site interdit dans le registre : {sites.domain_of(offer.url)}")
         return
     brain, cand, od = get_brain(), candidate_dict(user), offer_dict(offer)
-    tailored, warnings = documents.guard_cv(brain.tailor_cv(prof.cv_text, od), prof.cv_text)
+    with usage.track(db, user.id, "cv", application_id=app.id):
+        raw_cv = brain.tailor_cv(prof.cv_text, od)
+    tailored, warnings = documents.guard_cv(raw_cv, prof.cv_text)
     app.cv_warnings = warnings
     if tailored.get("experiences") or tailored.get("education"):
         pdf = documents.render_cv(tailored, cand)
@@ -298,7 +303,8 @@ def run_prepare(db: Session, user: User, app: Application) -> None:
         db.flush()
         app.tailored_cv_id = doc.id
     # Sinon (CV d'origine illisible pour Claude) : le CV de référence est envoyé tel quel.
-    app.letter_text = brain.write_letter(cand, prof.cv_text, prof.letter_template, od)
+    with usage.track(db, user.id, "letter", application_id=app.id):
+        app.letter_text = brain.write_letter(cand, prof.cv_text, prof.letter_template, od)
     letter = Document(user_id=user.id, kind="letter", filename=f"Lettre_{cand.get('last_name') or 'candidat'}_{offer.company}.pdf"[:250],
                       content=documents.render_letter(app.letter_text, cand, od))
     db.add(letter)
