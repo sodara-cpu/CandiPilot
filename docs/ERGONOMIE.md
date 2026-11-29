@@ -70,6 +70,25 @@ et un outil de test (`tools/ui/flow.py`). Serveur, extension, API, données, mod
     Pour un nouveau texte : `python3 tools/i18n/extract.py` liste les clés, `python3 tools/i18n/coverage.py`
     (serveur de démonstration lancé) parcourt l'application en anglais et liste ce qui reste en français.
 
+## Refonte des pages de l'outil (branche `refonte-interieur`)
+
+Interface seulement : aucune route du serveur, aucun format de données ni comportement du moteur ne change.
+
+- **Candidatures** : bandeau « N candidatures prêtes attendent ton signal » avec « Lancer les N » (même confirmation que
+  l'accueil, `launchAll`) ; regroupement par ce qu'elles attendent (À toi, En cours, Confirmées, Écartées) ; ligne avec
+  pastille d'entreprise (initiales), poste, lieu et date, pertinence, état, et l'action utile sur la ligne (Lancer,
+  Traiter, J'ai envoyé, Vérifier, Réessayer) ; toute la ligne ouvre la fiche.
+- **Offres** : liste pleine largeur (le panneau des sources devient une bande d'une ligne qui se déplie) ; une ligne par
+  offre (pastille, entreprise, poste, lieu, source, date, pertinence) ; l'état n'est affiché que s'il apprend quelque
+  chose ; l'ascenseur n'occupe de place que s'il y a plusieurs pages ; « Tout sélectionner » sur la ligne du compteur.
+- **Réglages** : navigation à icônes (même langage que la barre latérale), en-tête de section avec une phrase
+  d'explication, suggestions de métiers repliées quand des métiers sont déjà choisis.
+- **Fiche candidature** : pastille d'entreprise dans l'en-tête, un seul « Écarter l'offre » quand une action est attendue.
+- Corrections : traductions manquantes vues en production (état du pilote, sources, repères de l'ascenseur), pastille
+  d'état du pilote qui débordait de la barre latérale.
+
+Revenir en arrière : `git revert` du commit de la refonte (fichiers `web/assets/app.js`, `app.css`, `i18n-en.js`).
+
 ## Hors chantier (modèle de données), à décider séparément
 
 - **Consentement gardé dans le navigateur** (`localStorage`) : un utilisateur configuré le revoit sur un autre
