@@ -602,7 +602,7 @@ function todoItem(a) {
       <div class="row"><button class="btn secondary" data-act="sent" data-id="${a.id}">Confirmer l'envoi</button><button class="btn text" data-act="resume" data-id="${a.id}">Recommencer</button></div>`);
   }
   const reason = (o.score_reasons?.reasons || [])[0];
-  return wrap(`${head("file", "Prête, attend ton signal")}
+  return wrap(`${head("file", "Dossier prêt, attend ton signal")}
     <p class="why">${fitOf(o.score).label}.${reason ? ` ${esc(reason)}.` : ""}</p>
     <div class="row">${a.tailored_cv_id ? `<a class="btn secondary" href="/api/documents/${a.tailored_cv_id}" target="_blank" rel="noopener">${icon("file")}CV adapté</a>` : ""}
       ${a.letter_id ? `<a class="btn secondary" href="/api/documents/${a.letter_id}" target="_blank" rel="noopener">${icon("file")}Lettre</a>` : ""}</div>
@@ -700,15 +700,18 @@ function viewHome() {
       question: `${first.offer.company} te pose une question`, blocked: `Candidature bloquée chez ${first.offer.company}` }[first.needs_user_reason]
       || { prefilled: `Le formulaire ${first.offer.company} est prêt à partir`, uncertain: `Vérifie l'envoi chez ${first.offer.company}`,
            awaiting_validation: ready > 1 ? `${ready} candidatures prêtes attendent ton signal` : `Ta candidature chez ${first.offer.company} attend ton signal` }[first.status] || first.offer.company)
-    : isNew ? "Lance ta première recherche" : ps.key === "noext" ? "Ouvre Chrome pour envoyer tes candidatures" : S.me.paused ? "Le pilote est en pause"
+    : isNew ? "Lance ta première recherche" : S.me.paused ? "Le pilote est en pause" : ps.key === "brain" ? "Service momentanément indisponible"
+    : ps.key === "noext" ? "Ouvre Chrome pour envoyer tes candidatures"
     : S.dash.unscored && !run.length ? "Tri des offres en cours" : "Tout avance sans toi";
   const nextMeta = first ? `<span>${icon("file")}${esc(first.offer.title)}</span>${first.offer.location ? `<span>${icon("home")}${esc(first.offer.location)}</span>` : ""}`
     : isNew ? `<span>${icon("search")}${esc(pr.jobs.join(", "))}</span>${pr.locations.length ? `<span>${icon("home")}${esc(pr.locations.join(", "))}</span>` : ""}`
-    : `<span>${icon("clock")}${plural(run.length, "candidature en préparation", "candidatures en préparation")}</span><span>${icon("check")}${plural(sent.length, "envoyée", "envoyées")} au total</span>`;
+    : `<span>${icon("clock")}${plural(run.length, "dossier en cours", "dossiers en cours")}</span><span>${icon("check")}${plural(sent.length, "candidature confirmée", "candidatures confirmées")} au total</span>`;
   const nextBtns = first?.status === "awaiting_validation" && ready
     ? `<button class="btn" data-launch>${icon("send")}Lancer ${ready > 1 ? `les ${ready} candidatures` : "la candidature"}</button><a class="btn ghost" href="#todo-${first.id}" data-jump="${first.id}">Les voir une par une</a>`
     : first ? `<a class="btn" href="#todo-${first.id}" data-jump="${first.id}">Traiter maintenant${you.length > 1 ? ` <span class="count-in">${you.length}</span>` : ""}</a><a class="btn ghost" href="#/candidatures/${first.id}">Voir la candidature</a>`
     : isNew ? `<button class="btn" data-discover>${icon("search")}Lancer la recherche</button><a class="btn ghost" href="#/reglages/recherche">Ajuster mes critères</a>`
+    : S.me.paused ? `<button class="btn" type="button" data-pilot-on>Reprendre le pilote</button><a class="btn ghost" href="#/candidatures">Voir mes candidatures</a>`
+    : ps.key === "noext" ? `<a class="btn" href="#/reglages/extension">${icon("plug")}Relier l'extension</a><a class="btn ghost" href="#/candidatures">Voir mes candidatures</a>`
     : `<a class="btn" href="#/candidatures">Voir mes candidatures</a><button class="btn ghost" data-discover>${icon("search")}Chercher de nouvelles offres</button>`;
   const hero = `<section class="next" aria-labelledby="next-t"><div class="next-main">
       <p class="next-kicker">${icon(first ? "bell" : "check", "ico-s")}${first ? `À toi de jouer${you.length > 1 ? `, ${you.length} en attente` : ""}` : isNew ? "Prochaine étape" : `Ton pilote : ${esc(ps.label.toLowerCase())}`}</p>
@@ -720,9 +723,10 @@ function viewHome() {
   $app.innerHTML = shell("accueil", `<header class="page-head"><div><h1>Bonjour ${esc(S.me.profile.first_name)}</h1><p>${status}</p></div></header>
     <div class="dash-journey">${journey()}</div>
     <div class="dash"><div class="dash-main enter">${hero}${main}</div><aside class="dash-side enter" aria-label="Résumé">${side}</aside></div>`);
+  $app.querySelector("[data-pilot-on]")?.addEventListener("click", () => { const sw = document.getElementById("pilot"); if (sw && !sw.checked) sw.click(); });
   $app.querySelector("[data-launch]")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
-    if (!(await confirmDialog({ title: `Lancer ${plural(ready, "candidature", "candidatures")} ?`, body: `L'extension va déposer ${ready > 1 ? "ces candidatures" : "cette candidature"} dans Chrome, ${lim} par jour au plus. Tu peux mettre le pilote en pause à tout moment : il s'arrête avant l'envoi.`, confirm: "Lancer" }))) return;
+    if (!(await confirmDialog({ title: `Lancer ${plural(ready, "candidature", "candidatures")} ?`, body: `L'extension va déposer ${ready > 1 ? "ces candidatures" : "cette candidature"} dans Chrome, ${lim} par jour au plus. Tu peux mettre le pilote en pause à tout moment : il s'arrête avant l'envoi.${S.me.extension?.connected ? "" : " L'extension n'est pas connectée en ce moment : les envois partiront dès que Chrome sera ouvert avec l'extension reliée."}`, confirm: "Lancer" }))) return;
     busy(btn, async () => {
       try { const r = await api("/api/launch", { method: "POST", body: {} }); S.me.paused = false; toast(`${plural(r.launched, "candidature lancée", "candidatures lancées")}.`); await load(); viewHome(); }
       catch (x) { toast(x.message, "error"); }
@@ -771,7 +775,7 @@ function sourcesPanel() {
 // ================================================================ candidatures
 function appRow(a) {
   const o = a.offer;
-  const date = a.submitted_at ? `envoyée le ${day(a.submitted_at)}` : `mise à jour ${when(a.updated_at)}`;
+  const date = a.submitted_at ? `confirmée le ${day(a.submitted_at)}` : `mise à jour ${when(a.updated_at)}`;
   return `<a class="item" href="#/candidatures/${a.id}"><span class="item-main"><b>${esc(o.company)}</b><span>${esc(o.title)}${o.location ? `, ${esc(o.location)}` : ""}, ${date}</span></span>
     ${fitTag(o.score)}<span class="item-end">${statusTag(a)}</span></a>`;
 }
@@ -820,8 +824,8 @@ async function viewApp(id) {
   catch (x) { main.innerHTML = `<div class="panel empty">${icon("alert")}<h2>Candidature introuvable</h2><p>${esc(x.message)}</p><a class="btn secondary" href="#/candidatures">Toutes les candidatures</a></div>`; return; }
   const o = a.offer, r = o.score_reasons || {}, fit = fitOf(o.score);
   const events = a.events.filter((e) => e.kind === "status" || e.kind === "blocked");
-  const stamp = a.status === "submitted" ? `<div class="stamp press" role="img" aria-label="Envoyée ${when(a.submitted_at)}">
-      <strong>ENVOYÉE</strong><span>${when(a.submitted_at)}</span><span>${a.proof.declared_by_user ? "confirmée par toi" : esc(host(a.proof.url || o.url))}</span></div>` : "";
+  const stamp = a.status === "submitted" ? `<div class="stamp press" role="img" aria-label="Confirmée ${when(a.submitted_at)}">
+      <strong>CONFIRMÉE</strong><span>${when(a.submitted_at)}</span><span>${a.proof.declared_by_user ? "confirmée par toi" : esc(host(a.proof.url || o.url))}</span></div>` : "";
   main.innerHTML = `<a class="btn text back" href="#/candidatures">${icon("arrow-left")}Candidatures</a>
     <header class="detail-head"><div><h1>${esc(o.company)}</h1><p class="muted" style="margin-top:6px">${esc(o.title)}${o.location ? `, ${esc(o.location)}` : ""}</p>
       <p class="row" style="margin-top:12px">${statusTag(a)}${fitTag(o.score)}</p></div>${stamp}</header>
@@ -829,7 +833,7 @@ async function viewApp(id) {
       ${GROUP[a.status] === "you" ? todoItem(a) : ""}
       ${a.error && a.status === "failed" ? `<div class="notice">${icon("alert")}<div><b>La candidature n'a pas pu être déposée</b><p class="muted">${esc(a.error)}</p></div></div>` : ""}
       ${a.proof?.confirmation_text ? `<section class="panel panel-pad stack" aria-labelledby="h-proof"><h2 id="h-proof">Preuve d'envoi</h2>
-        <blockquote style="margin:0;padding-left:16px;border-left:2px solid var(--stamp)" class="muted">${esc(a.proof.confirmation_text)}</blockquote>
+        <blockquote style="margin:0;padding-left:16px;border-left:2px solid var(--ok)" class="muted">${esc(a.proof.confirmation_text)}</blockquote>
         ${a.proof.screenshot_id ? `<div><a class="btn secondary" href="/api/documents/${a.proof.screenshot_id}" target="_blank" rel="noopener">${icon("eye")}Voir la capture de la page</a></div>` : ""}</section>` : ""}
       <section class="panel panel-pad stack" aria-labelledby="h-why"><div class="spread"><h2 id="h-why">Pourquoi cette offre</h2>${tip("Le niveau de pertinence est établi à partir de ton CV et de tes critères, puis comparé à ton exigence avant toute candidature.", "end")}</div>
         <p class="muted">${fit.label}.${r.dealbreaker ? ` ${esc(r.dealbreaker)}` : ""}</p>
@@ -864,10 +868,10 @@ async function viewOffers() {
   const appBy = Object.fromEntries(S.apps.map((a) => [a.offer.id, a]));
   const min = Number(S.me.preferences.min_score) || 70;
   const groupOf = (o) => appBy[o.id] || (o.score ?? -1) >= min ? "good" : o.score === null ? "pending" : "out";
-  const LABEL = { good: "Pertinentes", pending: "En analyse", out: "Écartées", all: "Toutes" };
+  const LABEL = { good: "Retenues", pending: "En analyse", out: "Écartées", all: "Toutes" };
   if (!LABEL[UI.offerGroup]) UI.offerGroup = "good";
   const count = (g) => g === "all" ? offers.length : offers.filter((o) => groupOf(o) === g).length;
-  $app.querySelector("main").innerHTML = `<header class="page-head"><div><h1>Offres</h1><p>Les offres trouvées pour toi, d'où elles viennent, et pourquoi elles sont retenues ou écartées.</p></div>
+  $app.querySelector("main").innerHTML = `<header class="page-head"><div><h1>Offres</h1><p>Chaque offre trouvée est analysée face à ton profil : celles qui atteignent ton exigence sont retenues et deviennent des dossiers de candidature.</p></div>
       <button class="btn" data-discover ${S.dash.search_running ? "disabled" : ""}>${icon("search")}${S.dash.search_running ? "Recherche en cours…" : "Chercher de nouvelles offres"}</button></header>
     <div class="dash"><div class="dash-main">
     ${offers.length ? `<div class="toolbar" role="search"><div class="with-icon">${icon("search")}<label class="sr-only" for="oq">Rechercher une offre</label><input id="oq" type="search" placeholder="Entreprise, poste, ville" value="${esc(UI.offerQuery)}"></div></div>
@@ -884,11 +888,11 @@ async function viewOffers() {
         <p class="form-error" role="alert"></p><div><button class="btn">Ajouter l'annonce</button></div></form></details></section>`;
   bindActions();
   const emptyWhy = {
-    good: `Aucune offre n'atteint ton exigence pour l'instant. <a href="#/reglages/recherche">Élargis tes métiers ou baisse l'exigence</a>, ou attends la prochaine recherche.`,
+    good: `Aucune offre retenue pour l'instant : aucune n'atteint ton exigence. <a href="#/reglages/recherche">Élargis tes métiers ou baisse l'exigence</a>, ou attends la prochaine recherche.`,
     pending: "Aucune offre en attente d'analyse.", out: "Aucune offre écartée.", all: "Aucune offre." };
   const row = (o) => {
     const a = appBy[o.id], r = o.score_reasons || {}, why = r.dealbreaker || (r.gaps || [])[0] || "";
-    const state = a ? statusTag(a) : `<span class="status ${o.score === null ? "run" : (o.score ?? 0) >= min ? "sent" : "off"}">${o.score === null ? "En analyse" : (o.score ?? 0) >= min ? "Pertinente" : "Écartée"}</span>`;
+    const state = a ? statusTag(a) : `<span class="status ${o.score === null ? "run" : (o.score ?? 0) >= min ? "run" : "off"}">${o.score === null ? "En analyse" : (o.score ?? 0) >= min ? "Offre retenue" : "Écartée"}</span>`;
     return `<li><details class="offer panel"><summary class="item"><span class="item-main"><b>${esc(o.company)}</b><span>${esc(o.title)}${o.location ? `, ${esc(o.location)}` : ""}</span>
         <span class="offer-meta"><span>${esc(SOURCE[o.source] || "Site carrières de l'entreprise")}</span><span>trouvée ${when(o.created_at)}</span></span></span>
         ${fitTag(o.score)}<span class="item-end">${state}</span></summary>
