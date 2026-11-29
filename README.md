@@ -25,7 +25,14 @@ Extension Chrome = les « mains » : ouvre l'offre, envoie la page à l'API, ex�
   ce ne sont pas des vérifications juridiques des conditions d'utilisation.
 - **Aucune invention** : le CV adapté ne garde que les employeurs et écoles présents dans le CV d'origine
   (`documents.guard_cv`) ; une question obligatoire sans réponse est posée à l'utilisateur, puis mémorisée.
-- **« Envoyée » seulement avec une preuve** (texte de confirmation lu + capture d'écran).
+- **« Envoyée » seulement avec une preuve** (texte de confirmation lu + capture d'écran). Ambiguïté ou coupure
+  après le clic d'envoi : « à vérifier », jamais de nouvel essai automatique (pas de doublon).
+- **L'agent voit la page en texte, et en image quand il est perdu** : liste des éléments (champs, boutons,
+  liens « Postuler », rôles ARIA) ; si elle ne suffit pas, capture de l'onglet dans la fenêtre CandiPilot dédiée
+  et clic aux coordonnées. 6 captures, 25 étapes et 20 minutes au plus par tentative, 3 tentatives.
+- **Le texte des pages est une donnée, jamais une consigne** pour l'agent.
+- **L'état affiché est l'état réel** : extension connectée (dernier passage < 5 min) ou « en attente »,
+  état de chaque source à la dernière recherche, compteurs lus en base.
 
 ## Démarrer en local
 
@@ -54,12 +61,32 @@ expéditeur, puis choisir un des deux modes de notification :
 
 Avec `decouverte.json` actif, mettre `CANDIPILOT_INTERNAL_SCHEDULER=0`. Contrat des notifications : `services/notify.py`.
 
+## Configuration (Render)
+
+| Variable | Rôle | État sur candipilot-v2 |
+|---|---|---|
+| `DATABASE_URL` | PostgreSQL (Neon, base `candipilot_v2`) | configurée |
+| `ANTHROPIC_API_KEY` | Claude (analyse, CV, lettre, agent) ; vide = cerveau simulé | configurée, crédit prépayé |
+| `CANDIPILOT_PUBLIC_URL` | adresse du site (liens des notifications) | configurée |
+| `FRANCE_TRAVAIL_CLIENT_ID/SECRET` | source France Travail | absente (source « non branchée ») |
+| `ADZUNA_APP_ID/KEY` | source Adzuna | absente (source « non branchée ») |
+| `CANDIPILOT_N8N_PULL` + `CANDIPILOT_HOOKS_SECRET` | notifications par n8n | absentes : notifications dans l'application et l'extension seulement |
+
+Déployer : pousser sur `v2`, puis Render → candipilot-v2 → Manual Deploy → Deploy latest commit (le dépôt est public :
+pas de déploiement automatique). Les migrations s'appliquent au démarrage (`start.sh`). Le serveur gratuit s'endort
+après 15 minutes sans requête : l'extension, qui contacte le serveur toutes les 2 minutes, le garde éveillé tant que
+Chrome est ouvert ; pour un fonctionnement 24 h/24 sans ordinateur allumé, passer à une instance payante.
+
 ## Tests
 
 ```bash
 cd backend
 python -m pytest -q tests                       # parcours complet, SQLite (ou PostgreSQL via CANDIPILOT_TEST_DATABASE_URL)
-python tests/e2e_extension.py                   # vraie extension dans Chrome : envoi + connexion (e-mail saisi, mot de passe par l'utilisateur)
+python tests/e2e_extension.py                   # vraie extension dans Chrome, faux site carrières (aucune vraie candidature) :
+                                                # 1. lien « Postuler » simple → formulaire → CV joint → confirmation + capture
+                                                # 2. connexion : e-mail saisi, mot de passe par l'utilisateur, reprise sur place
+                                                # 3. bouton invisible dans la page → capture d'écran → clic aux coordonnées
+                                                # 4. formulaire ouvert dans un nouvel onglet → suivi par l'agent
 ```
 
 ## Structure
@@ -69,7 +96,7 @@ python tests/e2e_extension.py                   # vraie extension dans Chrome : 
 | `backend/candipilot/services/brain.py` | Claude (sorties structurées) et cerveau simulé |
 | `backend/candipilot/services/agent.py` | Pilotage des formulaires et garde-fous |
 | `backend/candipilot/services/pipeline.py` | Découverte, matching, préparation, transitions |
-| `backend/candipilot/services/discovery/` | France Travail, Adzuna, API publiques des ATS |
+| `backend/candipilot/services/discovery/` | France Travail, Adzuna, API publiques des ATS, sites carrières (Société Générale, BPCE), Welcome to the Jungle |
 | `backend/alembic/` | Migrations versionnées du schéma |
 | `extension/` | Les « mains » (Chrome MV3), sans logique de décision |
 | `n8n/` | Workflows : découverte planifiée, notifications, récapitulatif |
