@@ -12,6 +12,7 @@
 </head>
 <body>
 <a class="skip" href="#contenu">Aller au contenu</a>
+<div class="backdrop" aria-hidden="true"></div>
 
 <!-- Icônes : un seul jeu, trait de 1,75, utilisées seulement quand elles aident à comprendre. -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -36,6 +37,7 @@
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.3 3 7.6 7 9.5 4-1.9 7-5.2 7-9.5V6z"/><path d="m9 12 2 2 4-4"/></symbol>
   <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5"/></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
 </svg>
 
@@ -81,6 +83,7 @@
             <div class="pilot-text"><b>Pilote actif</b><span>4 envoyées aujourd'hui sur 15 autorisées</span></div>
           </div>
           <div class="todo" style="margin-top:12px">
+            <span class="tile amber" aria-hidden="true"><svg class="ico"><use href="#i-key"/></svg></span>
             <div class="todo-body">
               <p class="todo-kind"><svg class="ico ico-s" aria-hidden="true"><use href="#i-key"/></svg>Mot de passe à saisir</p>
               <p class="todo-title"><b>Atelier Norrin</b> <span>Chargée de communication</span></p>

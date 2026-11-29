@@ -130,19 +130,43 @@ function accountMenu(up) {
       <a role="menuitem" href="#/reglages/donnees">${icon("shield")}Données et compte</a>
       <button role="menuitem" type="button" data-logout>${icon("logout")}Se déconnecter</button></div></div>`;
 }
+const initials = () => (((S.me.profile.first_name || S.me.email)[0] || "") + ((S.me.profile.last_name || "")[0] || "")).toUpperCase();
+const PAGE_NAME = { accueil: "Accueil", candidatures: "Candidatures", offres: "Offres", reglages: "Réglages" };
 function shell(current, inner) {
   const todo = S.apps.filter((a) => GROUP[a.status] === "you").length;
-  return `<header class="topbar"><a class="brand" href="#/accueil"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a>${accountMenu(false)}</header>
-  <div class="shell">
+  const p = S.me.profile, on = !S.me.paused;
+  return `<div class="shell">
     <nav class="rail" aria-label="Navigation principale">
       <a class="brand" href="#/accueil"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a>
       <div class="nav">${NAV.map(([r, l, i]) => `<a href="#/${r}" ${current === r ? 'aria-current="page"' : ""}>${icon(i)}<span>${l}</span>
         ${r === "accueil" && todo ? `<span class="count"><span class="sr-only">, </span>${todo}<span class="sr-only"> à traiter</span></span>` : ""}</a>`).join("")}</div>
-      <div class="rail-foot">${accountMenu(true)}</div>
+      <a class="rail-status" href="#/reglages/autorisations"><span class="row"><b>${on ? "Pilote actif" : "Pilote en pause"}</b><span class="status ${on ? "sent" : "off"}" style="padding:2px 6px">${on ? "En marche" : "Arrêté"}</span></span>
+        <span class="caption">${S.me.submit_mode === "validate" ? "Tu valides chaque envoi" : "Envoi automatique"}, ${S.me.daily_limit} par jour au plus</span></a>
     </nav>
-    <main class="app" id="contenu" tabindex="-1">${inner}</main></div>`;
+    <div class="workspace">
+      <header class="topbar">
+        <a class="brand brand-m" href="#/accueil"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a>
+        <p class="crumbs">CandiPilot ${icon("arrow-left", "ico-s")}<b>${PAGE_NAME[current] || ""}</b></p>
+        <form class="search-pill" role="search" data-search><label class="sr-only" for="top-q">Rechercher une candidature</label>${icon("search", "ico-s")}<input id="top-q" type="search" placeholder="Rechercher une entreprise, un poste…"></form>
+        <div class="top-actions">
+          <a class="icon-btn bell" href="#/accueil" aria-label="${todo ? `${todo} intervention${todo > 1 ? "s" : ""} en attente` : "Aucune intervention en attente"}">${icon("bell")}${todo ? `<span class="dot" aria-hidden="true">${todo}</span>` : ""}</a>
+          <div class="menu"><button type="button" class="chip-user" aria-haspopup="menu" aria-expanded="false" aria-label="Mon compte"><span class="avatar" aria-hidden="true">${esc(initials())}</span>
+            <span><b>${esc(p.first_name ? `${p.first_name} ${p.last_name}`.trim() : S.me.email)}</b><span>${on ? "Pilote actif" : "Pilote en pause"}</span></span></button>
+            <div role="menu" hidden><p class="menu-head">${esc(S.me.email)}</p>
+              <a role="menuitem" href="#/reglages/profil">${icon("user")}Mon profil</a>
+              <a role="menuitem" href="#/reglages/autorisations">${icon("sliders")}Autorisations</a>
+              <a role="menuitem" href="#/reglages/donnees">${icon("shield")}Données et compte</a>
+              <button role="menuitem" type="button" data-logout>${icon("logout")}Se déconnecter</button></div></div>
+        </div>
+      </header>
+      <main class="app" id="contenu" tabindex="-1">${inner}</main>
+    </div></div>`;
 }
 function bindShell() {
+  $app.querySelector("[data-search]")?.addEventListener("submit", (e) => {
+    e.preventDefault(); UI.appQuery = e.target.querySelector("input").value; UI.appGroup = "all";
+    if (location.hash === "#/candidatures") viewApps(); else go("candidatures");
+  });
   $app.querySelectorAll("[data-logout]").forEach((b) => b.addEventListener("click", async () => {
     await api("/api/auth/logout", { method: "POST" }); S.me = null; location.href = "/";
   }));
@@ -451,7 +475,9 @@ function viewStart(step = firstStep()) {
 function todoItem(a) {
   const o = a.offer, where = host(o.url), contact = S.me.profile.contact_email;
   const head = (ico, kind) => `<p class="todo-kind">${icon(ico, "ico-s")}${kind}</p><p class="todo-title"><a href="#/candidatures/${a.id}"><b>${esc(o.company)}</b></a> <span>${esc(o.title)}</span></p>`;
-  const wrap = (inner, calm) => `<article class="todo ${calm ? "calm" : ""}" aria-label="${esc(o.company)}"><div class="todo-body">${inner}</div></article>`;
+  const tileOf = { question: ["question", "amber"], login: ["key", "amber"], captcha: ["alert", "amber"] }[a.needs_user_reason]
+    || { prefilled: ["send", "amber"], uncertain: ["alert", "amber"], awaiting_validation: ["file", ""] }[a.status] || ["file", ""];
+  const wrap = (inner, calm) => `<article class="todo ${calm ? "calm" : ""}" id="todo-${a.id}" aria-label="${esc(o.company)}"><span class="tile ${tileOf[1]}" aria-hidden="true">${icon(tileOf[0])}</span><div class="todo-body">${inner}</div></article>`;
   if (a.status === "needs_user" && a.needs_user_reason === "question") {
     return wrap(`${head("question", "Une question sans réponse")}
       <form class="stack" data-answer="${a.id}" novalidate><div class="field"><label class="label" for="ans-${a.id}">${esc(a.needs_user_detail)}</label>
@@ -518,7 +544,7 @@ function bindActions(root = $app) {
 function activityLine(a) {
   const text = { applying: ["send", "Envoi en cours"], queued: ["clock", "Prête, part au prochain passage de l'extension"],
                  preparing: ["file", "Préparation du CV et de la lettre"], matched: ["check", "Retenue, préparation à venir"] }[a.status];
-  return `<li>${icon(text[0])}<p><a href="#/candidatures/${a.id}"><b>${esc(a.offer.company)}</b></a> <span class="muted" style="display:inline">${esc(a.offer.title)}</span><span>${text[1]}</span></p></li>`;
+  return `<li><span class="tile ${a.status === "applying" ? "blue" : ""}" aria-hidden="true">${icon(text[0])}</span><p><a href="#/candidatures/${a.id}"><b>${esc(a.offer.company)}</b></a> <span class="muted" style="display:inline">${esc(a.offer.title)}</span><span>${text[1]}</span></p></li>`;
 }
 function viewHome() {
   const you = S.apps.filter((a) => GROUP[a.status] === "you"), run = S.apps.filter((a) => GROUP[a.status] === "run");
@@ -530,9 +556,9 @@ function viewHome() {
     : isNew ? "Ta recherche est prête. Il ne reste qu'à lancer la première recherche d'offres."
     : "Tout avance sans toi. Tu seras prévenu par e-mail si un site te demande quelque chose.";
   const notices = [];
-  if (!store.get(consentKey())) notices.push(`<div class="notice">${icon("sliders")}<div><b>Confirme ce que CandiPilot peut faire en ton nom</b><p class="muted">Mode d'envoi et limite par jour, à vérifier une fois.</p>
+  if (!store.get(consentKey())) notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon("sliders")}</span><div><b>Confirme ce que CandiPilot peut faire en ton nom</b><p class="muted">Mode d'envoi et limite par jour, à vérifier une fois.</p>
     <div class="row"><a class="btn secondary" href="#/reglages/autorisations">Vérifier mes autorisations</a></div></div></div>`);
-  if (!hasExtension() && !isTouch()) notices.push(`<div class="notice info">${icon("plug")}<div><b>L'extension n'est pas détectée dans ce navigateur</b>
+  if (!hasExtension() && !isTouch()) notices.push(`<div class="notice info"><span class="tile blue" aria-hidden="true">${icon("plug")}</span><div><b>L'extension n'est pas détectée dans ce navigateur</b>
     <p class="muted">Sans elle, les dossiers sont préparés mais ne peuvent pas être déposés.</p><div class="row"><a class="btn secondary" href="#/reglages/extension">Installer l'extension</a></div></div></div>`);
 
   const main = `
@@ -563,8 +589,28 @@ function viewHome() {
       <dl class="kv panel-pad"><div><dt>Mode d'envoi</dt><dd>${S.me.submit_mode === "validate" ? "Je valide chaque envoi" : "Envoi automatique"}</dd></div>
         <div><dt>Limite</dt><dd>${S.me.daily_limit} candidatures par jour</dd></div></dl></section>`;
 
+  const first = you[0], sentDay = S.dash.sent_last_24h, lim = S.me.daily_limit;
+  const nextTitle = first ? ({ login: `Saisis ton mot de passe sur ${host(first.offer.url)}`, captcha: `Une vérification t'attend sur ${host(first.offer.url)}`,
+      question: `${first.offer.company} te pose une question` }[first.needs_user_reason]
+      || { prefilled: `Le formulaire ${first.offer.company} est prêt à partir`, uncertain: `Vérifie l'envoi chez ${first.offer.company}`,
+           awaiting_validation: `Valide ta candidature chez ${first.offer.company}` }[first.status] || first.offer.company)
+    : isNew ? "Lance ta première recherche" : S.me.paused ? "Le pilote est en pause" : "Tout avance sans toi";
+  const nextMeta = first ? `<span>${icon("file")}${esc(first.offer.title)}</span>${first.offer.location ? `<span>${icon("home")}${esc(first.offer.location)}</span>` : ""}`
+    : isNew ? `<span>${icon("search")}${esc(pr.jobs.join(", "))}</span>${pr.locations.length ? `<span>${icon("home")}${esc(pr.locations.join(", "))}</span>` : ""}`
+    : `<span>${icon("clock")}${plural(run.length, "candidature en préparation", "candidatures en préparation")}</span><span>${icon("check")}${plural(sent.length, "envoyée", "envoyées")} au total</span>`;
+  const nextBtns = first ? `<a class="btn" href="#todo-${first.id}" data-jump="${first.id}">Traiter maintenant${you.length > 1 ? ` <span class="count-in">${you.length}</span>` : ""}</a><a class="btn ghost" href="#/candidatures/${first.id}">Voir la candidature</a>`
+    : isNew ? `<button class="btn" data-discover>${icon("search")}Lancer la recherche</button><a class="btn ghost" href="#/reglages/recherche">Ajuster mes critères</a>`
+    : `<a class="btn" href="#/candidatures">Voir mes candidatures</a><button class="btn ghost" data-discover>${icon("search")}Chercher de nouvelles offres</button>`;
+  const hero = `<section class="next" aria-labelledby="next-t"><div class="next-main">
+      <p class="next-kicker">${icon(first ? "bell" : "check", "ico-s")}${first ? `À toi de jouer${you.length > 1 ? `, ${you.length} en attente` : ""}` : isNew ? "Prochaine étape" : "Ton pilote"}</p>
+      <h2 id="next-t">${esc(nextTitle)}</h2><p class="next-meta">${nextMeta}</p><div class="row">${nextBtns}</div></div>
+    <aside class="next-side" aria-label="Aujourd'hui"><p class="caption">Envoyées sur 24 h</p><p class="big">${sentDay}<small> / ${lim}</small></p>
+      <div class="quota" role="progressbar" aria-label="Limite quotidienne" aria-valuemin="0" aria-valuemax="${lim}" aria-valuenow="${sentDay}"><span style="width:${Math.min(100, (sentDay / lim) * 100)}%"></span></div>
+      <div class="row"><span id="pilot-l">${S.me.paused ? "Pilote en pause" : "Pilote actif"}</span>
+        <span class="switch"><input type="checkbox" id="pilot" role="switch" ${S.me.paused ? "" : "checked"} aria-labelledby="pilot-l"><span></span></span></div></aside></section>`;
   $app.innerHTML = shell("accueil", `<header class="page-head"><div><h1>Bonjour ${esc(S.me.profile.first_name)}</h1><p>${status}</p></div></header>
-    <div class="dash"><div class="dash-main"><div>${pilot()}</div>${main}</div><aside class="dash-side" aria-label="Résumé">${side}</aside></div>`);
+    <div class="dash"><div class="dash-main enter">${hero}${main}</div><aside class="dash-side enter" aria-label="Résumé">${side}</aside></div>`);
+  $app.querySelector("[data-jump]")?.addEventListener("click", (e) => { e.preventDefault(); const t = document.getElementById(`todo-${e.currentTarget.dataset.jump}`); t?.scrollIntoView({ behavior: "smooth", block: "center" }); t?.querySelector("input, button")?.focus({ preventScroll: true }); });
   bindShell(); bindPilot(); bindActions();
 }
 

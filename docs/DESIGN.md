@@ -54,6 +54,19 @@ version de CandiPilot partageait presque la même couleur d'action.
 - **Un seul bandeau nuit** sur la page d'accueil, pour la section des garanties : c'est le moment de confiance.
 - **Le ton** : tutoiement, phrases courtes, verbes d'action. Aucune promesse de résultat, aucun chiffre inventé.
 
+### Couche « Atelier » (profondeur et matière)
+
+Ajoutée en fin de `app.css`, après étude de la finition de WeSkool (captures v8.1 et v9, `glass.css`), sans en reprendre la couleur ni la mise en page.
+
+- Fond nacré légèrement teinté (`.backdrop`, trois halos radiaux bleu ardoise et pierre) au lieu d'un gris plat.
+- Surfaces en verre (`--glass`, flou 20 px) et deux niveaux d'élévation (`--e1`, `--e2`) ; rayons hiérarchisés 10 / 18 / 24 px.
+- Navigation en colonne flottante, icônes posées sur des tuiles, carte d'état du pilote en bas de colonne.
+- Barre supérieure en verre : fil d'Ariane, recherche, cloche avec compteur, pastille utilisateur à initiales.
+- Une seule surface sombre par écran : la carte « prochaine action » (bleu nuit, texture guillochée, accroche laiton, quota du jour, interrupteur du pilote).
+- Tuiles d'icônes colorées par nature (intervention, information, envoi, succès) dans les listes et les alertes.
+- Une seule chorégraphie d'entrée (apparition décalée), désactivée si l'utilisateur réduit les animations.
+- Mesures après la couche : accueil performance 98, accessibilité 100 ; tableau de bord performance 97, accessibilité 100.
+
 ## 4. Jetons (`web/assets/app.css`, bloc `:root`)
 
 Toute valeur visuelle passe par un jeton : un composant ne contient jamais de couleur ni de taille en dur.
