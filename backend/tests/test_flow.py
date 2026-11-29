@@ -574,3 +574,18 @@ def test_blocage_technique_pas_memorise():
     assert technical("le bouton « Postuler » ouvre un autre onglet que je ne parviens pas à piloter")
     assert not technical("Quelles sont vos prétentions salariales ?")
     assert not technical("Êtes-vous autorisé à travailler en France ?")
+
+
+def test_mode_ecran_reflexion_retiree_quand_capture_retiree():
+    """Retirer une ancienne capture change le début de la conversation : les blocs thinking suivants sont retirés."""
+    from candipilot.services.screen_agent import KEEP_IMAGES, _prune
+    img = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "AA"}}
+    msgs = []
+    for i in range(KEEP_IMAGES + 2):
+        msgs.append({"role": "user", "content": [{"type": "text", "text": f"t{i}"}, dict(img)]})
+        msgs.append({"role": "assistant", "content": [{"type": "thinking", "thinking": "…", "signature": "s"},
+                                                      {"type": "tool_use", "id": f"u{i}", "name": "left_click", "input": {}}]})
+    _prune(msgs)
+    assert sum(1 for m in msgs for b in m["content"] if b.get("type") == "image") == KEEP_IMAGES
+    assert all(b["type"] != "thinking" for m in msgs[1:] if m["role"] == "assistant" for b in m["content"])
+    assert all(any(b["type"] == "tool_use" for b in m["content"]) for m in msgs if m["role"] == "assistant")

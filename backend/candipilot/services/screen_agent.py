@@ -53,21 +53,36 @@ def _image(payload: dict) -> dict | None:
     return {"type": "image", "source": {"type": "base64", "media_type": "image/png" if "png" in head else "image/jpeg", "data": data}}
 
 
+_THINKING = ("thinking", "redacted_thinking")
+
+
 def _prune(messages: list[dict]) -> list[dict]:
-    """Ne garde que les dernières captures : les plus anciennes deviennent une mention (coût)."""
-    holders: list[list] = []
-    for m in messages:
+    """Ne garde que les dernières captures : les plus anciennes deviennent une mention (coût).
+    Un bloc de réflexion (thinking) est lié au texte exact qui le précède : dès qu'une capture plus ancienne est
+    retirée, les réflexions des messages suivants ne sont plus valides et sont retirées aussi (l'API l'accepte)."""
+    holders: list[tuple[int, list]] = []
+    for n, m in enumerate(messages):
         if isinstance(m.get("content"), list):
-            holders.append(m["content"])
-            holders += [b["content"] for b in m["content"] if b.get("type") == "tool_result" and isinstance(b.get("content"), list)]
-    seen = 0
-    for h in reversed(holders):
+            holders.append((n, m["content"]))
+            holders += [(n, b["content"]) for b in m["content"] if b.get("type") == "tool_result" and isinstance(b.get("content"), list)]
+    seen, first = 0, None
+    for n, h in reversed(holders):
         for i in range(len(h) - 1, -1, -1):
             if h[i].get("type") == "image":
                 seen += 1
                 if seen > KEEP_IMAGES:
                     h[i] = {"type": "text", "text": "[capture précédente retirée]"}
+                    first = n if first is None else min(first, n)
+    if first is not None:
+        strip_thinking(messages, first)
     return messages
+
+
+def strip_thinking(messages: list[dict], after: int = -1) -> None:
+    for n, m in enumerate(messages):
+        if n > after and m.get("role") == "assistant" and isinstance(m.get("content"), list):
+            kept = [b for b in m["content"] if b.get("type") not in _THINKING]
+            m["content"] = kept or [{"type": "text", "text": "…"}]
 
 
 def _results_turn(prev: list[dict], results: dict, payload: dict) -> list[dict]:

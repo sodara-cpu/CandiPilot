@@ -437,6 +437,12 @@ def _screen_turn(self, messages: list[dict], payload: dict) -> list[dict]:
             text = str(e)
             if "credit balance" in text.lower():
                 raise BrainUnavailable("credit", text) from e
+            if "signature" in text and "thinking" in text:     # réflexion liée à un ancien état : on la retire, on réessaie
+                from .screen_agent import strip_thinking
+                strip_thinking(messages)
+                msg = self.client.messages.create(model=model, max_tokens=2500, system=SCREEN_SYSTEM,
+                                                  tools=SCREEN_TOOLS, messages=messages)
+                return _blocks(msg)
             if "computer_toolset" in text or "toolset" in text or "not supported" in text:
                 self._no_screen.add(model)       # ce modèle ne connaît pas l'outil : modèle suivant
                 continue
