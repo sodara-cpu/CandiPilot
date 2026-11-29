@@ -21,6 +21,18 @@ app.include_router(agent.router)
 app.include_router(agent.hooks)
 
 
+@app.middleware("http")
+async def cache_policy(request, call_next):
+    """Page et scripts revalidés à chaque visite (ETag) : un déploiement est visible sans vider le cache.
+    Les polices, qui ne changent pas, restent en cache longtemps."""
+    response = await call_next(request)
+    path = request.url.path
+    if not path.startswith("/api") and "cache-control" not in response.headers:
+        immutable = path.endswith(".woff2")
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if immutable else "no-cache"
+    return response
+
+
 @app.get("/healthz", include_in_schema=False)
 def healthz():
     """Ne touche pas la base (le ping de réveil ne doit pas réveiller Neon)."""
