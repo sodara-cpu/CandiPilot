@@ -72,4 +72,6 @@ python tests/e2e_extension.py                   # vraie extension dans Chrome : 
 | `backend/alembic/` | Migrations versionnées du schéma |
 | `extension/` | Les « mains » (Chrome MV3), sans logique de décision |
 | `n8n/` | Workflows : découverte planifiée, notifications, récapitulatif |
+| `web/` | Interface (HTML, CSS, JavaScript sans dépendance) : voir [docs/DESIGN.md](docs/DESIGN.md) |
+| `tools/ui/` | Démo locale, captures à 6 largeurs, parcours navigateur, Lighthouse |
 | `docs/archive/` | Documentation de la v1 |

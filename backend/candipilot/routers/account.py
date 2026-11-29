@@ -55,6 +55,13 @@ def login(body: Credentials, request: Request, response: Response, db: Session =
     return {"id": user.id, "email": user.email}
 
 
+@router.get("/auth/session")
+def session(request: Request, db: Session = Depends(get_db, scope="function")):
+    """Indique si le navigateur a une session ouverte, sans erreur 401 (page d'accueil publique)."""
+    from ..security import _user_from_token
+    return {"authenticated": _user_from_token(db, request.cookies.get(COOKIE, ""), "web") is not None}
+
+
 @router.post("/auth/logout")
 def logout(request: Request, response: Response, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     drop_session(db, request.cookies.get(COOKIE, ""))

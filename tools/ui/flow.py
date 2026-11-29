@@ -1,0 +1,67 @@
+"""Parcours réels dans le navigateur : inscription, démarrage complet, actions, réglages."""
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend" / "tests"))
+from conftest_helpers import cv_pdf
+from playwright.sync_api import sync_playwright, expect
+B = "http://127.0.0.1:8777"
+open("/tmp/candipilot_cv.pdf", "wb").write(cv_pdf())
+errs = []
+with sync_playwright() as p:
+    br = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+    pg = br.new_page(viewport={"width": 390, "height": 844})
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+    pg.goto(B + "/")
+    pg.click("text=Créer mon compte >> nth=0")
+    pg.fill("#a-email", "pas-un-email"); pg.fill("#a-pw", "court"); pg.click("button[type=submit]")
+    expect(pg.locator("#a-email-err")).to_have_text("Saisis une adresse e-mail valide.")
+    import random; pg.fill("#a-email", f"flux{random.randint(1,99999)}@exemple.fr"); pg.fill("#a-pw", "motdepasse1"); pg.click("button[type=submit]")
+    expect(pg.locator("h1")).to_have_text("Ton CV")
+    pg.set_input_files("#cv", "/tmp/candipilot_cv.pdf")
+    expect(pg.locator("h1")).to_have_text("Tes coordonnées")
+    pg.click("button[type=submit]")
+    expect(pg.locator(".form-error")).to_have_text("Ton prénom est nécessaire.")
+    pg.fill("#i-fn", "Inès"); pg.fill("#i-ln", "Morel"); pg.click("button[type=submit]")
+    expect(pg.locator("h1")).to_have_text("Ta recherche")
+    pg.click("button[type=submit]")
+    expect(pg.locator(".form-error")).to_contain_text("au moins un métier")
+    pg.fill("[data-tags=jobs] input", "analyste financier"); pg.keyboard.press("Enter")
+    pg.fill("[data-tags=locations] input", "Lyon"); pg.keyboard.press("Enter")
+    pg.click("button[type=submit]")
+    expect(pg.locator("h1")).to_have_text("Ce que tu autorises")
+    pg.click("button[type=submit]")
+    expect(pg.locator(".form-error")).to_have_text("Choisis un mode d'envoi.")
+    pg.check("input[value=validate]"); pg.click("button[type=submit]")
+    expect(pg.locator("h1")).to_have_text("L'extension")
+    pg.click("button[type=submit]")                       # lance la première recherche
+    expect(pg.locator("h1")).to_have_text("Bonjour Inès")
+    print("✓ inscription et démarrage complets (validations comprises)")
+    # Une offre ajoutée à la main, puis validation et écartement avec la modale.
+    pg.goto(B + "/#/offres"); pg.click("summary:has-text('Ajouter une annonce')")
+    pg.fill("#ad-url", "https://jobs.lever.co/demo/1"); pg.fill("#ad-t", "Analyste financier"); pg.fill("#ad-c", "Démo SA"); pg.click("#add button")
+    expect(pg.locator(".toast").last).to_contain_text("Annonce ajoutée")
+    for _ in range(40):
+        pg.goto(B + "/#/accueil"); pg.reload(); pg.wait_for_timeout(700)
+        if pg.locator("text=Valider l'envoi").count(): break
+    pg.click("text=Valider l'envoi")
+    expect(pg.locator(".toast").last).to_contain_text("Envoi validé")
+    print("✓ ajout d'annonce, préparation et validation d'un envoi")
+    pg.goto(B + "/#/candidatures"); pg.fill("#q", "zzz"); expect(pg.locator("#count")).to_have_text("0 candidature")
+    pg.fill("#q", "Démo"); expect(pg.locator("#count")).to_have_text("1 candidature")
+    pg.click("#results a"); expect(pg.locator("h1")).to_have_text("Démo SA")
+    pg.click("text=Écarter l'offre"); expect(pg.locator("dialog[open]")).to_be_visible()
+    pg.click("dialog button[value=non]"); expect(pg.locator("dialog[open]")).to_have_count(0)
+    pg.click("text=Écarter l'offre"); pg.click("dialog button[value=oui]")
+    expect(pg.locator(".toast").last).to_contain_text("Offre écartée")
+    print("✓ recherche, fiche, modale de confirmation (annuler puis confirmer)")
+    pg.goto(B + "/#/reglages/reponses"); pg.click("#qa-add"); pg.fill("#qa input >> nth=0", "Permis B"); pg.fill("#qa input >> nth=1", "Oui")
+    pg.click("#f button:not([type=button])"); expect(pg.locator(".toast").last).to_contain_text("Modifications enregistrées")
+    pg.goto(B + "/#/reglages/autorisations"); pg.click("summary:has-text('Règles par site')")
+    pg.select_option("[data-site='indeed.fr']", "forbidden"); expect(pg.locator(".toast").last).to_contain_text("indeed.fr")
+    pg.click("button[aria-label='Mon compte']"); expect(pg.locator("[role=menu]:visible")).to_have_count(1)
+    pg.keyboard.press("Escape"); expect(pg.locator("[role=menu]:visible")).to_have_count(0)
+    pg.goto(B + "/#/reglages/donnees"); pg.click("#delete"); pg.click("dialog button[value=non]")
+    print("✓ réglages : réponses, règle de site, menu du compte, suppression annulée")
+    br.close()
+print("erreurs console :", errs or "aucune")

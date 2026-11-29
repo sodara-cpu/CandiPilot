@@ -3,13 +3,218 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F1F4F2">
-<title>CandiPilot</title>
+<meta name="theme-color" content="#FFFFFF">
+<title>CandiPilot : ton assistant de candidature</title>
+<meta name="description" content="CandiPilot repère les offres qui te correspondent, adapte ton CV et ta lettre, puis remplit les formulaires de candidature. Tu n'interviens que lorsqu'un site te le demande.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%231B4D3E' stroke-width='3'/%3E%3Cpath d='m10 16.5 4 4 8-8' fill='none' stroke='%231B4D3E' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preload" href="/assets/public-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-<div id="app" aria-live="polite"></div>
+<a class="skip" href="#contenu">Aller au contenu</a>
+
+<!-- Icônes : un seul jeu, trait de 1,75, utilisées seulement quand elles aident à comprendre. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5h.01"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l2.5 2.5"/></symbol>
+  <symbol id="i-question" viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/><path d="M10 8.5a2 2 0 1 1 2.6 1.9c-.4.2-.6.5-.6.9v.2M12 13.5h.01"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M20 4 10 14M20 4l-6 16-4-6-6-4z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c1.2-3.5 3.8-5 7-5s5.8 1.5 7 5"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5.5c0 4.3 3 7.6 7 9.5 4-1.9 7-5.2 7-9.5V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+</svg>
+
+<!-- Page d'accueil publique : rendue directement en HTML (affichage immédiat, sans attendre le JavaScript). -->
+<div id="landing" class="site">
+  <header class="site-head">
+    <div class="wrap">
+      <a class="brand" href="/" aria-label="CandiPilot, accueil"><span class="brand-mark" aria-hidden="true"></span>CandiPilot</a>
+      <nav class="site-nav" aria-label="Sections">
+        <a href="#fonctionnement">Fonctionnement</a>
+        <a href="#transparence">Transparence</a>
+        <a href="#securite">Sécurité</a>
+        <a href="#questions">Questions</a>
+      </nav>
+      <div class="actions" id="site-actions">
+        <a class="btn secondary" href="#/connexion">Se connecter</a>
+        <a class="btn" href="#/inscription">Créer un compte</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="contenu">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap">
+        <div>
+          <h1 id="hero-title"><span>Ton assistant de candidature.</span> <span>Tu gardes la main.</span></h1>
+          <p class="lead">CandiPilot repère les offres qui correspondent à ton profil, adapte ton CV et ta lettre à chacune, puis remplit les formulaires de candidature pour toi. Tu n'interviens que lorsqu'un site te demande ton mot de passe ou une information que toi seul connais.</p>
+          <div class="cta">
+            <a class="btn lg" href="#/inscription">Créer mon compte</a>
+            <a class="btn lg secondary" href="#fonctionnement">Voir le fonctionnement</a>
+          </div>
+          <p class="reassure">
+            <span><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Ton mot de passe n'est jamais enregistré</span>
+            <span><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Aucune expérience inventée</span>
+            <span><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Pause à tout moment</span>
+          </p>
+        </div>
+
+        <figure class="preview" aria-label="Aperçu de l'interface de CandiPilot">
+          <figcaption class="preview-note">Aperçu de l'interface, données d'exemple</figcaption>
+          <div class="pilot on">
+            <span class="live" aria-hidden="true"></span>
+            <div class="pilot-text"><b>Pilote actif</b><span>4 envoyées aujourd'hui sur 15 autorisées</span></div>
+          </div>
+          <div class="todo" style="margin-top:12px">
+            <div class="todo-body">
+              <p class="todo-kind"><svg class="ico ico-s" aria-hidden="true"><use href="#i-key"/></svg>Mot de passe à saisir</p>
+              <p class="todo-title"><b>Atelier Norrin</b> <span>Chargée de communication</span></p>
+              <p class="why">Ton e-mail est déjà saisi sur la page de connexion. Tape ton mot de passe : la candidature reprend seule.</p>
+            </div>
+          </div>
+          <ul class="list mini-list">
+            <li><div class="item"><div class="item-main"><b>Brasserie Ostal</b><span>Responsable de salle, Bordeaux</span></div><span class="status run">Envoi en cours</span></div></li>
+            <li><div class="item"><div class="item-main"><b>Cabinet Lemaire</b><span>Assistante juridique, Nantes</span></div></div></li>
+          </ul>
+          <div class="stamp" aria-hidden="true"><strong>ENVOYÉE</strong><span>mardi, 10:42</span></div>
+        </figure>
+      </div>
+    </section>
+
+    <section class="band tint" id="fonctionnement" aria-labelledby="f-title">
+      <div class="wrap">
+        <div class="band-head">
+          <h2 id="f-title">Du premier critère à la preuve d'envoi</h2>
+          <p>Tu passes quelques minutes à décrire ce que tu cherches. CandiPilot s'occupe ensuite de la partie répétitive.</p>
+        </div>
+        <ol class="steps-line">
+          <li><h3>Tu décris ta recherche</h3><p>Ton CV, les métiers visés, les villes, les contrats et ton niveau d'exigence.</p></li>
+          <li><h3>Les offres sont triées</h3><p>Offres de France Travail, d'Adzuna et des sites carrières d'entreprises. Chacune est jugée face à ton profil, avec ses raisons.</p></li>
+          <li><h3>Chaque dossier est préparé</h3><p>Ton CV est réordonné pour l'offre, à partir de ce qu'il contient déjà. La lettre reprend ton ton.</p></li>
+          <li><h3>La candidature est déposée</h3><p>L'extension remplit le formulaire dans ton navigateur. Le site confirme : la candidature reçoit son tampon.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="band" id="transparence" aria-labelledby="t-title">
+      <div class="wrap split">
+        <div>
+          <h2 id="t-title">Chaque décision est expliquée</h2>
+          <p class="lead">Pour chaque offre, tu vois pourquoi elle a été retenue ou écartée, les documents envoyés et l'historique complet des actions.</p>
+          <ul class="facts-list" style="margin-top:32px">
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><p><b>Une pertinence lisible</b><span>Très pertinente, pertinente, possible : un niveau expliqué plutôt qu'un pourcentage invérifiable.</span></p></li>
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><p><b>Des documents vérifiables</b><span>Le CV adapté et la lettre restent consultables pour chaque candidature.</span></p></li>
+            <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><p><b>Une preuve, pas une supposition</b><span>« Envoyée » s'affiche seulement quand le site a confirmé la réception.</span></p></li>
+          </ul>
+        </div>
+        <figure class="preview" aria-label="Exemple d'explication d'une décision">
+          <figcaption class="preview-note">Exemple de fiche candidature</figcaption>
+          <div class="panel panel-pad stack">
+            <h3>Pourquoi cette offre</h3>
+            <ul class="reasons">
+              <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span>Deux ans de gestion de projet, demandés dans l'annonce</span></li>
+              <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span>Poste à Lyon, dans tes lieux de recherche</span></li>
+            </ul>
+            <ul class="reasons gaps">
+              <li><svg class="ico" aria-hidden="true"><use href="#i-alert"/></svg><span>L'anglais courant est demandé, ton CV indique un niveau intermédiaire</span></li>
+            </ul>
+            <ol class="timeline">
+              <li><time>mardi, 09:12</time><span>Retenue, pertinente</span></li>
+              <li><time>mardi, 09:14</time><span>CV et lettre préparés</span></li>
+              <li><time>mardi, 10:42</time><span>Envoyée, confirmation lue</span></li>
+            </ol>
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <section class="band tint" id="securite" aria-labelledby="s-title">
+      <div class="wrap">
+        <div class="band-head">
+          <h2 id="s-title">Ce que tu autorises, et ce qui reste à toi</h2>
+          <p>Tu choisis le mode d'envoi, le nombre de candidatures par jour et les sites concernés. Tout se modifie ou se retire dans les réglages.</p>
+        </div>
+        <div class="two-cols">
+          <div>
+            <h3>CandiPilot peut</h3>
+            <ul class="facts-list">
+              <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><p><b>Remplir les formulaires</b><span>Avec les informations de ton profil et les réponses que tu as données.</span></p></li>
+              <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><p><b>Joindre ton CV et ta lettre</b><span>Les versions adaptées, consultables avant ou après l'envoi.</span></p></li>
+              <li><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><p><b>Envoyer sur les sites que tu autorises</b><span>Sur les autres, il remplit et c'est toi qui cliques sur « Envoyer ».</span></p></li>
+            </ul>
+          </div>
+          <div>
+            <h3>CandiPilot ne fait jamais</h3>
+            <ul class="facts-list">
+              <li class="no"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg><p><b>Saisir ou garder ton mot de passe</b><span>Tu le tapes toi-même sur le site concerné.</span></p></li>
+              <li class="no"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg><p><b>Contourner une vérification anti-robot</b><span>Il s'arrête et te prévient.</span></p></li>
+              <li class="no"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg><p><b>Inventer une expérience ou un diplôme</b><span>Le CV adapté ne contient que ce que ton CV contient.</span></p></li>
+              <li class="no"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg><p><b>Dépasser la limite que tu fixes</b><span>Un nombre maximal de candidatures par jour, réglable.</span></p></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="questions" aria-labelledby="q-title">
+      <div class="wrap">
+        <div class="band-head"><h2 id="q-title">Questions fréquentes</h2></div>
+        <div class="faq">
+          <details><summary>De quoi ai-je besoin pour utiliser CandiPilot ?</summary>
+            <p>D'un compte, de ton CV au format PDF et de l'extension CandiPilot pour Chrome. L'extension dépose les candidatures depuis ton navigateur : ton ordinateur doit être allumé et Chrome ouvert pendant ce temps. Tu peux suivre et répondre aux questions depuis ton téléphone.</p></details>
+          <details><summary>Sur quels sites CandiPilot postule-t-il ?</summary>
+            <p>Il trouve les offres sur France Travail, Adzuna et les pages carrières d'entreprises. Il envoie lui-même sur les formulaires d'entreprises. Sur les plateformes qui encadrent l'automatisation, comme LinkedIn ou Indeed, il remplit le formulaire et te laisse cliquer sur « Envoyer ». La liste se règle site par site.</p></details>
+          <details><summary>Que se passe-t-il quand un site demande de me connecter ?</summary>
+            <p>CandiPilot saisit ton e-mail, puis s'arrête et te prévient. Tu tapes ton mot de passe dans l'onglet ouvert, et la candidature reprend d'elle-même. Ton mot de passe ne passe jamais par CandiPilot.</p></details>
+          <details><summary>Mon CV peut-il être modifié avec des informations fausses ?</summary>
+            <p>Non. Le CV adapté réorganise et reformule ce qui figure dans ton CV d'origine. Un employeur ou une école absent de ton CV est automatiquement retiré, et la fiche de la candidature le signale.</p></details>
+          <details><summary>Puis-je valider chaque candidature avant l'envoi ?</summary>
+            <p>Oui. En mode « Je valide chaque envoi », les dossiers préparés t'attendent avec leur CV et leur lettre. Rien ne part sans ton accord.</p></details>
+          <details><summary>Comment arrêter ou supprimer mes données ?</summary>
+            <p>Le pilote se met en pause d'un clic. Dans les réglages, la suppression du compte efface ton profil, tes documents, tes offres et l'historique de tes candidatures.</p></details>
+        </div>
+      </div>
+    </section>
+
+    <section class="band tint" aria-labelledby="c-title">
+      <div class="wrap closing">
+        <h2 id="c-title">Décris ta recherche, CandiPilot s'occupe du reste.</h2>
+        <a class="btn lg" href="#/inscription">Créer mon compte</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <div class="wrap">
+      <span>CandiPilot</span>
+      <nav aria-label="Pied de page">
+        <a href="#fonctionnement">Fonctionnement</a>
+        <a href="#securite">Sécurité</a>
+        <a href="#questions">Questions</a>
+        <a href="#/connexion">Se connecter</a>
+      </nav>
+    </div>
+  </footer>
+</div>
+
+<div id="app" hidden></div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 <script src="/assets/app.js" defer></script>
 </body>
 </html>
