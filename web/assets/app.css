@@ -733,3 +733,6 @@ details.offer > summary { list-style: none; cursor: pointer; }
 details.offer > summary::-webkit-details-marker { display: none; }
 details.offer[open] > summary { border-bottom: 1px solid var(--line); }
 .offer-body { padding: var(--s4) var(--s5); display: grid; gap: var(--s3); }
+[data-ideas] { gap: var(--s3); }
+.idea-group { display: grid; gap: 6px; }
+.idea-group .chips { display: flex; flex-wrap: wrap; gap: var(--s2); }

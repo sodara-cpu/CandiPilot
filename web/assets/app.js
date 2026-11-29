@@ -306,16 +306,44 @@ function fieldError(form, msg, focusSel) {
 
 const CONTRACTS = [["cdi", "CDI"], ["cdd", "CDD"], ["stage", "Stage"], ["alternance", "Alternance"], ["freelance", "Freelance"]];
 const LEVELS_OF_FIT = [[60, "Large", "Postuler aussi aux offres possibles. Plus de volume, moins de précision."], [70, "Équilibrée", "Les offres pertinentes et très pertinentes."], [80, "Stricte", "Seulement les offres très proches de ton profil."]];
+// Métiers proposés en un clic (cliquer ajoute ou retire l'étiquette ; on peut toujours taper un autre métier).
+const JOB_IDEAS = [
+  ["Finance de marché", ["Sales & Trading", "Marchés de capitaux", "Structuration", "Gestion d'actifs", "Risque de marché"]],
+  ["Finance d'entreprise", ["Contrôle de gestion", "FP&A", "Analyste financier", "CFO Advisory", "Trésorerie"]],
+  ["Conseil et transactions", ["Transaction Services", "M&A", "Évaluation financière", "Business Analyst", "Audit financier"]],
+  ["Banque", ["Analyste crédit", "Financements structurés", "Banque de financement", "Conformité", "Private Equity"]],
+];
+const ideasHtml = (jobs) => {
+  const on = new Set(jobs.map((j) => j.toLowerCase()));
+  return `<div class="field" data-ideas="jobs"><span class="label">Choisis tes métiers en un clic</span>
+    ${JOB_IDEAS.map(([g, xs]) => `<div class="idea-group"><span class="caption">${g}</span><div class="chips">${xs.map((x) =>
+      `<button type="button" class="chip-btn" data-idea="${esc(x)}" aria-pressed="${on.has(x.toLowerCase())}">${esc(x)}</button>`).join("")}</div></div>`).join("")}</div>`;
+};
+function bindIdeas(root) {
+  root.querySelectorAll("[data-ideas]").forEach((box) => {
+    const tags = root.querySelector(`[data-tags="${box.dataset.ideas}"]`);
+    const sync = () => { const on = new Set([...tags.querySelectorAll(".tag")].map((t) => t.dataset.v.toLowerCase()));
+      box.querySelectorAll("[data-idea]").forEach((b) => b.setAttribute("aria-pressed", on.has(b.dataset.idea.toLowerCase()))); };
+    box.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-idea]"); if (!b) return;
+      const v = b.dataset.idea, t = [...tags.querySelectorAll(".tag")].find((x) => x.dataset.v.toLowerCase() === v.toLowerCase());
+      if (t) t.remove(); else tags.querySelector("input").insertAdjacentHTML("beforebegin", tagHtml(v));
+      sync();
+    });
+    new MutationObserver(sync).observe(tags, { childList: true });
+  });
+}
 function prefsFields(p) {
   return `<p class="caption" style="margin:0">Métiers, lieux, contrats et mots à éviter sont <b>obligatoires</b> : une offre qui sort de ces critères n'est jamais retenue. La date de disponibilité et l'exigence guident le classement.</p>
     ${tagsField("jobs", "Métiers recherchés", p.jobs, "Ex. contrôleur de gestion, puis Entrée", "Un métier par étiquette : chacun fait l'objet de sa propre recherche.")}
+    ${ideasHtml(p.jobs)}
     ${tagsField("locations", "Lieux", p.locations, "Ex. Lyon, Télétravail", "Écris « France » pour tout le pays.")}
     <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="label" style="margin-bottom:6px">Contrats</legend><div class="chips">
       ${CONTRACTS.map(([v, l]) => `<label class="chip"><input type="checkbox" name="contracts" value="${v}" ${p.contracts.includes(v) ? "checked" : ""}><span>${l}</span></label>`).join("")}
     </div><span class="hint">Sans choix, tous les contrats sont pris en compte.</span></fieldset>
     <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="label" style="margin-bottom:6px">Exigence ${tip("Seules les offres au moins à ce niveau de pertinence reçoivent une candidature. Le niveau est évalué à partir de ton CV et de tes critères.", "start")}</legend>
       <div class="options">${LEVELS_OF_FIT.map(([v, l, d]) => `<label class="option"><input type="radio" name="min_score" value="${v}" ${Number(p.min_score) === v ? "checked" : ""}><span><b>${l}</b><span>${d}</span></span></label>`).join("")}</div></fieldset>
-    <div class="grid-2"><div class="field"><label class="label" for="p-start">Disponible à partir de</label><input id="p-start" type="text" name="start_date" value="${esc(p.start_date)}" placeholder="Ex. mars 2027"></div></div>
+    <div class="grid-2"><div class="field"><label class="label" for="p-start">Disponible à partir de</label><input id="p-start" type="text" name="start_date" value="${esc(p.start_date)}" placeholder="Ex. 15 avril 2027" aria-describedby="p-start-h"><span class="hint" id="p-start-h">Une offre qui démarre clairement avant cette date est écartée.</span></div></div>
     ${tagsField("exclusions", "Entreprises ou mots à éviter", p.exclusions, "Ex. une entreprise où tu as déjà postulé", "Une offre contenant l'un de ces mots dans son titre ou son entreprise est écartée.")}`;
 }
 const readPrefs = (f) => ({
@@ -486,7 +514,7 @@ function viewStart(step = firstStep()) {
           <div class="row">${step === 4 ? `<button class="btn text" type="button" data-finish>Terminer sans lancer</button>` : ""}${next ? `<button class="btn" type="submit">${next}</button>` : ""}</div></div>`}
       </form></main></div>`;
   const f = document.getElementById("f");
-  bindTags(f);
+  bindTags(f); bindIdeas(f);
   bindShell();
   document.getElementById("contenu").focus();
   if (step === 0) bindCv(() => viewStart(1));
@@ -865,7 +893,10 @@ async function viewSettings(tab = "profil") {
       <section class="section"><div class="section-head"><h2>CV de référence</h2></div><p class="muted">${p.has_cv ? "Ton CV est enregistré. Chaque CV adapté est construit à partir de lui." : "Aucun CV pour l'instant."}</p>${cvDrop(p.has_cv)}</section>
       <section class="section"><div class="section-head"><h2>Lettre de référence</h2></div><p class="muted">Colle une lettre dont tu es satisfait : chaque nouvelle lettre en reprendra le ton et la structure.</p>
         <form id="lt" class="stack"><label class="sr-only" for="lt-t">Lettre de référence</label><textarea id="lt-t" name="letter_template">${esc(p.letter_template)}</textarea>${save()}</form></section>`,
-    recherche: () => `<form id="f" class="panel panel-pad stack-l" novalidate>${prefsFields(S.me.preferences)}${save()}</form>`,
+    recherche: () => `<form id="f" class="panel panel-pad stack-l" novalidate>${prefsFields(S.me.preferences)}${save()}</form>
+      <section class="section"><div class="section-head"><h2>Repartir de zéro</h2></div><div class="panel panel-pad stack">
+        <p class="muted">Efface les offres trouvées et les candidatures pas encore envoyées, puis relance une recherche avec tes critères actuels. Ton profil, ton CV, tes réponses mémorisées, tes règles de sites et les candidatures déjà envoyées sont conservés.</p>
+        <div><button class="btn secondary" type="button" id="reset">${icon("search")}Repartir de zéro</button></div></div></section>`,
     autorisations: () => `<form id="f" class="stack-l" novalidate>${consentFields()}${save("Enregistrer mes autorisations")}</form>
       <section class="section"><div class="section-head"><h2>Pilote</h2></div>${pilot()}</section>
       <section class="section"><div class="section-head"><h2>Sites</h2></div><p class="muted">Ce que CandiPilot peut faire sur chaque site. Les sites absents de cette liste, comme les pages carrières d'entreprises, sont en envoi automatique.</p>
@@ -906,7 +937,7 @@ async function viewSettings(tab = "profil") {
   bindShell(); bindPilot(); bindActions();
 
   const f = document.getElementById("f");
-  if (f) bindTags(f);
+  if (f) { bindTags(f); bindIdeas(f); }
   const saved = async (form, fn) => {
     fieldError(form, "");
     await busy(form.querySelector("button:not([type=button])"), async () => {
@@ -953,6 +984,15 @@ async function viewSettings(tab = "profil") {
     if (!dom) { form.domain.focus(); return; }
     busy(form.querySelector("button"), async () => {
       try { await api("/api/sites", { method: "PUT", body: { domain: dom, level: "forbidden" } }); toast(`CandiPilot ne postulera plus sur ${dom}.`); viewSettings("autorisations"); }
+      catch (x) { toast(x.message, "error"); }
+    });
+  });
+  document.getElementById("reset")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (!(await confirmDialog({ title: "Repartir de zéro ?", body: "Les offres trouvées et les candidatures non envoyées seront effacées, puis une nouvelle recherche démarrera avec tes critères enregistrés. Enregistre d'abord tes critères si tu viens de les modifier.", confirm: "Effacer et relancer", danger: true }))) return;
+    busy(btn, async () => {
+      try { const r = await api("/api/reset", { method: "POST" }); S.fresh = "";
+        toast(`${r.offers} offres et ${r.applications} candidatures effacées. Nouvelle recherche lancée.`); go("offres"); }
       catch (x) { toast(x.message, "error"); }
     });
   });

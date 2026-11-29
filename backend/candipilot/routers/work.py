@@ -35,6 +35,36 @@ def discover(db: Session = Depends(get_db, scope="function"), user: User = Depen
     return {"task_id": t.id if t else None}
 
 
+KEEP = (AppStatus.submitted, AppStatus.uncertain)   # déjà envoyées, ou peut-être : on les garde (pas de doublon)
+
+
+@router.post("/reset")
+def reset(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Repartir de zéro : efface les offres et les candidatures non envoyées, puis relance la recherche.
+    Profil, CV, réponses mémorisées, règles des sites et candidatures envoyées (ou à vérifier) sont conservés."""
+    from ..models import Document
+    apps = db.scalars(select(Application).where(Application.user_id == user.id, Application.status.not_in(KEEP))).all()
+    kept_offers = set(db.scalars(select(Application.offer_id).where(Application.user_id == user.id, Application.status.in_(KEEP))))
+    docs = {d for a in apps for d in (a.tailored_cv_id, a.letter_id, (a.proof or {}).get("screenshot_id")) if d}
+    ids = [a.id for a in apps]
+    if ids:
+        db.query(Event).filter(Event.application_id.in_(ids)).delete(synchronize_session=False)
+        db.query(Application).filter(Application.id.in_(ids)).delete(synchronize_session=False)
+    if docs:
+        db.query(Document).filter(Document.id.in_(docs), Document.user_id == user.id,
+                                  Document.kind.in_(("tailored_cv", "letter", "proof"))).delete(synchronize_session=False)
+    q = db.query(Offer).filter(Offer.user_id == user.id)
+    if kept_offers:
+        q = q.filter(Offer.id.not_in(kept_offers))
+    n_offers = q.delete(synchronize_session=False)
+    db.query(Task).filter(Task.user_id == user.id, Task.status == "queued",
+                          Task.kind.in_(("discover", "match", "prepare"))).delete(synchronize_session=False)
+    db.flush()
+    pipeline.journal(db, user.id, "reset", f"Remise à zéro : {n_offers} offres et {len(ids)} candidatures effacées")
+    t = queue.enqueue(db, "discover", {}, user.id, dedupe_key=f"discover:{user.id}")
+    return {"offers": n_offers, "applications": len(ids), "kept": len(kept_offers), "task_id": t.id if t else None}
+
+
 @router.get("/offers")
 def offers(min_score: int = 0, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     rows = db.scalars(select(Offer).where(Offer.user_id == user.id, func.coalesce(Offer.score, 0) >= min_score)

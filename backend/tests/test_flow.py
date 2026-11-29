@@ -545,3 +545,24 @@ def test_mode_ecran_indisponible_bascule_ou_reprise(client, sent, monkeypatch, f
     assert r["stop"] and r["status"] == "queued"
     a = client.get(f"/api/applications/{aid}").json()
     assert a["status"] == "queued" and a["error"] in (None, "")
+
+
+def test_repartir_de_zero_garde_les_envois(client, sent, fake_sources):
+    """Remise à zéro : offres et candidatures non envoyées effacées, envoyées gardées, recherche relancée."""
+    from candipilot.db import SessionLocal
+    from candipilot.models import Application, AppStatus, Offer, Task, User
+    assert client.post("/api/auth/signup", json={"email": "zero@test.fr", "password": "motdepasse1"}).status_code == 201
+    with SessionLocal() as db:
+        uid = db.query(User).filter(User.email == "zero@test.fr").one().id
+        for i, st in enumerate((AppStatus.submitted, AppStatus.needs_user, AppStatus.queued)):
+            o = Offer(user_id=uid, source="manual", url=f"https://acme.fr/{i}", title=f"Analyste {i}", company="Acme", fingerprint=f"z{i}")
+            db.add(o); db.flush()
+            db.add(Application(user_id=uid, offer_id=o.id, status=st))
+        db.add(Offer(user_id=uid, source="manual", url="https://acme.fr/x", title="Sans suite", company="Acme", fingerprint="zx"))
+        db.commit()
+    r = client.post("/api/reset").json()
+    assert r == {**r, "kept": 1, "applications": 2, "offers": 3}
+    with SessionLocal() as db:
+        assert [a.status for a in db.query(Application).filter(Application.user_id == uid)] == [AppStatus.submitted]
+        assert db.query(Offer).filter(Offer.user_id == uid).count() == 1
+        assert db.query(Task).filter(Task.user_id == uid, Task.kind == "discover", Task.status == "queued").count() == 1
