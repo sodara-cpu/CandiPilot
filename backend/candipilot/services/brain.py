@@ -168,7 +168,8 @@ class ClaudeBrain:
         self.s = settings
         self.client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
-    _down: tuple[float, str] = (0.0, "")   # (jusqu'à quand, cause) : évite de solliciter l'API quand elle refuse tout
+    _down: tuple[float, str] = (0.0, "")
+    _no_forced_tool: set = set()   # modèles qui refusent tool_choice « tool » (appris au premier refus)   # (jusqu'à quand, cause) : évite de solliciter l'API quand elle refuse tout
 
     def _call(self, model: str, system: str, tool: dict, content: Any, max_tokens: int = 2000) -> dict:
         import time
@@ -176,12 +177,29 @@ class ClaudeBrain:
         import anthropic
         if time.time() < self._down[0]:
             raise BrainUnavailable(self._down[1], "en attente")
+        user = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+        forced = model not in self._no_forced_tool
+
+        def ask(forced: bool):
+            if forced:
+                return self.client.messages.create(
+                    model=model, max_tokens=max_tokens, system=system, tools=[tool],
+                    tool_choice={"type": "tool", "name": tool["name"]},
+                    messages=[{"role": "user", "content": user}])
+            # Certains modèles refusent l'outil imposé : on le propose et on demande explicitement de l'utiliser.
+            return self.client.messages.create(
+                model=model, max_tokens=max_tokens + 2000, tools=[tool], tool_choice={"type": "auto"},
+                system=f"{system}\n\nRéponds uniquement en appelant l'outil « {tool['name']} », sans texte autour.",
+                messages=[{"role": "user", "content": user}])
         try:
-            msg = self.client.messages.create(
-                model=model, max_tokens=max_tokens, system=system, tools=[tool],
-                tool_choice={"type": "tool", "name": tool["name"]},
-                messages=[{"role": "user", "content": content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)}],
-            )
+            try:
+                msg = ask(forced)
+            except anthropic.BadRequestError as e:
+                if forced and "tool_choice" in str(e):
+                    self._no_forced_tool.add(model)
+                    msg = ask(False)
+                else:
+                    raise
         except anthropic.BadRequestError as e:
             if "credit balance" in str(e).lower():
                 self._down = (time.time() + 60, "credit")
