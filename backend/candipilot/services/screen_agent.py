@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import AppStatus, Application, User, now
-from . import pipeline, sites
+from . import agent, pipeline, sites
 from .agent import MAX_ATTEMPT, _need_user, _stop, sent_today
 from .brain import COMPUTER_MEMBERS, get_brain
 from .sites import SiteLevel
@@ -116,6 +116,9 @@ def _results_turn(prev: list[dict], results: dict, payload: dict) -> list[dict]:
 
 
 def step(db: Session, user: User, app: Application, payload: dict) -> dict:
+    clicked = any(r.get("submit_click") for r in payload.get("results") or [])
+    if not clicked and (p := agent.paused_stop(db, user, app)):
+        return p
     if app.status != AppStatus.applying:
         return _stop(app, app.status.value, "Cette candidature n'est plus en cours.")
     url = payload.get("url") or app.offer.url

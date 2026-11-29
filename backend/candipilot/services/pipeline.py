@@ -31,7 +31,7 @@ ALLOWED = {
     AppStatus.matched: {AppStatus.preparing, AppStatus.skipped},
     AppStatus.preparing: {AppStatus.queued, AppStatus.awaiting_validation, AppStatus.failed, AppStatus.skipped},
     AppStatus.awaiting_validation: {AppStatus.queued, AppStatus.skipped},
-    AppStatus.queued: {AppStatus.applying, AppStatus.skipped},
+    AppStatus.queued: {AppStatus.applying, AppStatus.skipped, AppStatus.awaiting_validation},
     AppStatus.applying: {AppStatus.applying, AppStatus.needs_user, AppStatus.prefilled, AppStatus.submitted,
                          AppStatus.uncertain, AppStatus.failed, AppStatus.skipped, AppStatus.queued},
     AppStatus.needs_user: {AppStatus.queued, AppStatus.applying, AppStatus.skipped, AppStatus.submitted, AppStatus.failed},
@@ -288,7 +288,28 @@ def run_prepare(db: Session, user: User, app: Application) -> None:
 
 
 def validate(db: Session, user: User, app: Application) -> None:
-    transition(db, app, AppStatus.queued, "Validée par l'utilisateur")
+    transition(db, app, AppStatus.queued, "Lancée par ton signal")
+    user.paused = False
+
+
+def hold_queued(db: Session, user: User) -> int:
+    """Passage en « je donne le signal » : ce qui attendait l'extension revient en attente du signal."""
+    apps = db.scalars(select(Application).where(Application.user_id == user.id, Application.status == AppStatus.queued)).all()
+    for a in apps:
+        transition(db, a, AppStatus.awaiting_validation, "En attente de ton signal")
+    return len(apps)
+
+
+def launch(db: Session, user: User, ids: list[int] | None = None) -> int:
+    """Le signal : les candidatures prêtes (toutes, ou celles choisies) partent ; le pilote est relancé."""
+    q = select(Application).where(Application.user_id == user.id, Application.status == AppStatus.awaiting_validation)
+    if ids:
+        q = q.where(Application.id.in_(ids))
+    apps = db.scalars(q).all()
+    for a in apps:
+        transition(db, a, AppStatus.queued, "Lancée par ton signal")
+    user.paused = False
+    return len(apps)
 
 
 # ---------------------------------------------------------------- notifications d'état

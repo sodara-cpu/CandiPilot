@@ -589,3 +589,32 @@ def test_mode_ecran_reflexion_retiree_quand_capture_retiree():
     assert sum(1 for m in msgs for b in m["content"] if b.get("type") == "image") == KEEP_IMAGES
     assert all(b["type"] != "thinking" for m in msgs[1:] if m["role"] == "assistant" for b in m["content"])
     assert all(any(b["type"] == "tool_use" for b in m["content"]) for m in msgs if m["role"] == "assistant")
+
+
+def test_signal_rien_ne_part_sans_lancer(client, sent, monkeypatch, fake_sources):
+    """Mode « je donne le signal » : les candidatures prêtes attendent ; « Lancer » les envoie à l'extension."""
+    from candipilot.db import SessionLocal
+    from candipilot.models import Application, AppStatus, Offer, User
+    assert client.post("/api/auth/signup", json={"email": "signal@test.fr", "password": "motdepasse1"}).status_code == 201
+    with SessionLocal() as db:
+        uid = db.query(User).filter(User.email == "signal@test.fr").one().id
+        for i in range(2):
+            o = Offer(user_id=uid, source="manual", url=f"https://acme.fr/s{i}", title=f"Analyste {i}", company="Acme", fingerprint=f"s{i}")
+            db.add(o); db.flush()
+            db.add(Application(user_id=uid, offer_id=o.id, status=AppStatus.queued))
+        db.commit()
+    r = client.put("/api/settings", json={"submit_mode": "validate", "paused": True}).json()
+    assert r["held"] == 2
+    ext = {"Authorization": "Bearer " + client.post("/api/auth/extension-token").json()["token"]}
+    assert client.get("/api/agent/next?v=3.0.0", headers=ext).json()["job"] is None          # rien ne part
+    assert client.post("/api/launch", json={}).json()["launched"] == 2
+    assert client.get("/api/me").json()["paused"] is False
+    assert client.get("/api/agent/next?v=3.0.0", headers=ext).json()["job"]["kind"] == "apply"
+
+
+def test_pause_arrete_avant_envoi(client, sent, monkeypatch, fake_sources):
+    """Pause pendant un dépôt en mode écran : arrêt avant l'envoi, retour en attente du signal."""
+    ext, aid = _screen_job(client, monkeypatch, fake_sources, "pause@test.fr")
+    client.put("/api/settings", json={"submit_mode": "validate", "paused": True})
+    r = _turn(client, ext, aid, JOBPAGE)
+    assert r["stop"] and r["status"] == "awaiting_validation"

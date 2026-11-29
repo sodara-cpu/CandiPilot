@@ -23,7 +23,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..models import AppStatus, Application, Event, Offer, SiteLevel, User, now
+from ..models import AppStatus, Application, Event, Offer, SiteLevel, SubmitMode, User, now
 from . import pipeline, queue, sites
 from .brain import get_brain
 
@@ -103,6 +103,20 @@ def interrupt(db: Session, user: User, app: Application, reason: str) -> None:
     else:
         app.agent_steps = 0
         pipeline.transition(db, app, AppStatus.queued, f"Interrompue ({reason}) : nouvel essai {n + 1} sur {MAX_INTERRUPTIONS}")
+
+
+def paused_stop(db: Session, user: User, app: Application) -> dict | None:
+    """Pilote mis en pause pendant un dépôt : on s'arrête avant l'envoi. Si l'envoi est peut-être parti, on termine."""
+    if not user.paused or app.status != AppStatus.applying:
+        return None
+    if db.scalar(select(Event.id).where(Event.application_id == app.id, Event.kind == "submit_click",
+                                       Event.created_at >= datetime.fromisoformat(app.proof.get("attempt_started") or now().isoformat())).limit(1)):
+        return None
+    app.agent_session, app.agent_steps = None, 0
+    pipeline.transition(db, app, AppStatus.queued, "Pilote en pause : arrêtée avant l'envoi")
+    if user.submit_mode == SubmitMode.validate:
+        pipeline.transition(db, app, AppStatus.awaiting_validation, "En attente de ton signal")
+    return {"actions": [], "stop": True, "status": app.status.value, "message": "Pilote en pause : candidature arrêtée avant l'envoi."}
 
 
 def release_stale(db: Session, user: User) -> None:
@@ -185,6 +199,8 @@ def _need_user(db: Session, user: User, app: Application, reason: str, detail: s
 
 
 def step(db: Session, user: User, app: Application, snapshot: dict) -> dict:
+    if (p := paused_stop(db, user, app)):
+        return p
     if app.status != AppStatus.applying:
         return _stop(app, app.status.value, "Cette candidature n'est plus en cours.")
     url = snapshot.get("url") or app.offer.url

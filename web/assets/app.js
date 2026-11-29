@@ -161,7 +161,7 @@ function shell(current, inner) {
       <div class="nav">${NAV.map(([r, l, i]) => `<a href="#/${r}" ${current === r ? 'aria-current="page"' : ""}>${icon(i)}<span>${l}</span>
         ${r === "accueil" && todo ? `<span class="count"><span class="sr-only">, </span>${todo}<span class="sr-only"> à traiter</span></span>` : ""}</a>`).join("")}</div>
       <a class="rail-status" href="${ps.href || "#/reglages/autorisations"}"><span class="row"><b>Pilote</b><span class="status ${ps.tone}" style="padding:2px 6px">${esc(ps.label)}</span></span>
-        <span class="caption">${S.me.submit_mode === "validate" ? "Tu valides chaque envoi" : "Envoi automatique"}, ${S.me.daily_limit} par jour au plus</span></a>
+        <span class="caption">${S.me.submit_mode === "validate" ? "Envoi à ton signal" : "Envoi automatique"}, ${S.me.daily_limit} par jour au plus</span></a>
     </nav>
     <div class="workspace">
       <header class="topbar">
@@ -401,8 +401,8 @@ function bindCv(onDone) {
 function consentFields() {
   const m = store.get(consentKey()) ? S.me.submit_mode : "";
   return `<fieldset class="field" style="border:0;padding:0;margin:0"><legend class="label" style="margin-bottom:8px">Mode d'envoi</legend><div class="options">
-      <label class="option"><input type="radio" name="submit_mode" value="validate" ${m === "validate" ? "checked" : ""}><span><b>Je valide chaque envoi</b>
-        <span>Les dossiers préparés t'attendent dans l'accueil, avec leur CV et leur lettre. Rien ne part sans ton clic. Conseillé pour commencer.</span></span></label>
+      <label class="option"><input type="radio" name="submit_mode" value="validate" ${m === "validate" ? "checked" : ""}><span><b>Je donne le signal</b>
+        <span>CandiPilot trouve les offres et prépare CV et lettre. Rien ne part tant que tu n'as pas cliqué « Lancer » dans l'accueil (toutes d'un coup, ou une par une). Conseillé pour commencer.</span></span></label>
       <label class="option"><input type="radio" name="submit_mode" value="auto" ${m === "auto" ? "checked" : ""}><span><b>Envoi automatique</b>
         <span>Les candidatures partent dès qu'elles sont prêtes, sur les sites autorisés. Tu peux mettre en pause à tout moment.</span></span></label></div></fieldset>
     <div class="grid-2"><div class="field"><label class="label" for="c-limit">Candidatures par jour, au plus</label>
@@ -449,7 +449,7 @@ function readiness() {
   const items = [
     [p.has_cv && p.first_name, "Profil et CV", p.has_cv ? "CV importé, coordonnées renseignées." : "CV manquant : les offres ne peuvent pas être analysées."],
     [pr.jobs.length > 0, "Recherche", pr.jobs.length ? `${pr.jobs.join(", ")}${pr.locations.length ? `, à ${pr.locations.join(", ")}` : ""}.` : "Aucun métier indiqué."],
-    [!!store.get(consentKey()), "Autorisations", S.me.submit_mode === "validate" ? "Tu valides chaque envoi." : `Envoi automatique, ${S.me.daily_limit} par jour au plus.`],
+    [!!store.get(consentKey()), "Autorisations", S.me.submit_mode === "validate" ? "Rien ne part sans ton signal." : `Envoi automatique, ${S.me.daily_limit} par jour au plus.`],
     [true, "Sources d'offres", "Sites carrières (dont Société Générale et le groupe BPCE) et Welcome to the Jungle. France Travail et Adzuna ne sont pas branchés."],
     [ext.connected || hasExtension(), "Extension Chrome", ext.connected ? `Connectée${ext.version ? `, version ${ext.version}` : ""}.`
       : hasExtension() ? "Installée dans ce navigateur : relie-la ci-dessous." : "Pas encore installée : c'est elle qui dépose les candidatures."],
@@ -584,11 +584,11 @@ function todoItem(a) {
       <div class="row"><button class="btn secondary" data-act="sent" data-id="${a.id}">Confirmer l'envoi</button><button class="btn text" data-act="resume" data-id="${a.id}">Recommencer</button></div>`);
   }
   const reason = (o.score_reasons?.reasons || [])[0];
-  return wrap(`${head("file", "Prête, en attente de ta validation")}
+  return wrap(`${head("file", "Prête, attend ton signal")}
     <p class="why">${fitOf(o.score).label}.${reason ? ` ${esc(reason)}.` : ""}</p>
     <div class="row">${a.tailored_cv_id ? `<a class="btn secondary" href="/api/documents/${a.tailored_cv_id}" target="_blank" rel="noopener">${icon("file")}CV adapté</a>` : ""}
       ${a.letter_id ? `<a class="btn secondary" href="/api/documents/${a.letter_id}" target="_blank" rel="noopener">${icon("file")}Lettre</a>` : ""}</div>
-    <div class="row"><button class="btn" data-act="validate" data-id="${a.id}">Valider l'envoi</button><button class="btn text" data-act="skip" data-id="${a.id}">Écarter l'offre</button></div>`, true);
+    <div class="row"><button class="btn" data-act="validate" data-id="${a.id}">Lancer celle-ci</button><button class="btn text" data-act="skip" data-id="${a.id}">Écarter l'offre</button></div>`, true);
 }
 
 function bindActions(root = $app) {
@@ -681,20 +681,22 @@ function viewHome() {
         <div><dt>Contrats</dt><dd>${esc(pr.contracts.map((c) => (CONTRACTS.find((x) => x[0] === c) || [c, c])[1]).join(", ") || "Tous")}</dd></div>
         <div><dt>Exigence</dt><dd>${esc((LEVELS_OF_FIT.find((l) => l[0] === Number(pr.min_score)) || [0, "Personnalisée"])[1])}</dd></div></dl></section>
     <section class="panel" aria-labelledby="h-auth"><div class="panel-head"><h2 id="h-auth" style="font-size:16px">Ce que tu autorises</h2><a class="btn text" href="#/reglages/autorisations">Modifier</a></div>
-      <dl class="kv panel-pad"><div><dt>Mode d'envoi</dt><dd>${S.me.submit_mode === "validate" ? "Je valide chaque envoi" : "Envoi automatique"}</dd></div>
+      <dl class="kv panel-pad"><div><dt>Mode d'envoi</dt><dd>${S.me.submit_mode === "validate" ? "Je donne le signal" : "Envoi automatique"}</dd></div>
         <div><dt>Limite</dt><dd>${S.me.daily_limit} candidatures par jour</dd></div></dl></section>`;
 
-  const first = you[0], sentDay = S.dash.sent_last_24h, lim = S.me.daily_limit;
+  const first = you[0], sentDay = S.dash.sent_last_24h, lim = S.me.daily_limit, ready = S.dash.applications?.awaiting_validation || 0;
   const nextTitle = first ? ({ login: `Saisis ton mot de passe sur ${host(first.offer.url)}`, captcha: `Une vérification t'attend sur ${host(first.offer.url)}`,
       question: `${first.offer.company} te pose une question`, blocked: `Candidature bloquée chez ${first.offer.company}` }[first.needs_user_reason]
       || { prefilled: `Le formulaire ${first.offer.company} est prêt à partir`, uncertain: `Vérifie l'envoi chez ${first.offer.company}`,
-           awaiting_validation: `Valide ta candidature chez ${first.offer.company}` }[first.status] || first.offer.company)
+           awaiting_validation: ready > 1 ? `${ready} candidatures prêtes attendent ton signal` : `Ta candidature chez ${first.offer.company} attend ton signal` }[first.status] || first.offer.company)
     : isNew ? "Lance ta première recherche" : ps.key === "noext" ? "Ouvre Chrome pour envoyer tes candidatures" : S.me.paused ? "Le pilote est en pause"
     : S.dash.unscored && !run.length ? "Tri des offres en cours" : "Tout avance sans toi";
   const nextMeta = first ? `<span>${icon("file")}${esc(first.offer.title)}</span>${first.offer.location ? `<span>${icon("home")}${esc(first.offer.location)}</span>` : ""}`
     : isNew ? `<span>${icon("search")}${esc(pr.jobs.join(", "))}</span>${pr.locations.length ? `<span>${icon("home")}${esc(pr.locations.join(", "))}</span>` : ""}`
     : `<span>${icon("clock")}${plural(run.length, "candidature en préparation", "candidatures en préparation")}</span><span>${icon("check")}${plural(sent.length, "envoyée", "envoyées")} au total</span>`;
-  const nextBtns = first ? `<a class="btn" href="#todo-${first.id}" data-jump="${first.id}">Traiter maintenant${you.length > 1 ? ` <span class="count-in">${you.length}</span>` : ""}</a><a class="btn ghost" href="#/candidatures/${first.id}">Voir la candidature</a>`
+  const nextBtns = first?.status === "awaiting_validation" && ready
+    ? `<button class="btn" data-launch>${icon("send")}Lancer ${ready > 1 ? `les ${ready} candidatures` : "la candidature"}</button><a class="btn ghost" href="#todo-${first.id}" data-jump="${first.id}">Les voir une par une</a>`
+    : first ? `<a class="btn" href="#todo-${first.id}" data-jump="${first.id}">Traiter maintenant${you.length > 1 ? ` <span class="count-in">${you.length}</span>` : ""}</a><a class="btn ghost" href="#/candidatures/${first.id}">Voir la candidature</a>`
     : isNew ? `<button class="btn" data-discover>${icon("search")}Lancer la recherche</button><a class="btn ghost" href="#/reglages/recherche">Ajuster mes critères</a>`
     : `<a class="btn" href="#/candidatures">Voir mes candidatures</a><button class="btn ghost" data-discover>${icon("search")}Chercher de nouvelles offres</button>`;
   const hero = `<section class="next" aria-labelledby="next-t"><div class="next-main">
@@ -706,6 +708,14 @@ function viewHome() {
         <span class="switch"><input type="checkbox" id="pilot" role="switch" ${S.me.paused ? "" : "checked"} aria-labelledby="pilot-l"><span></span></span></div></aside></section>`;
   $app.innerHTML = shell("accueil", `<header class="page-head"><div><h1>Bonjour ${esc(S.me.profile.first_name)}</h1><p>${status}</p></div></header>
     <div class="dash"><div class="dash-main enter">${hero}${main}</div><aside class="dash-side enter" aria-label="Résumé">${side}</aside></div>`);
+  $app.querySelector("[data-launch]")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (!(await confirmDialog({ title: `Lancer ${plural(ready, "candidature", "candidatures")} ?`, body: `L'extension va déposer ${ready > 1 ? "ces candidatures" : "cette candidature"} dans Chrome, ${lim} par jour au plus. Tu peux mettre le pilote en pause à tout moment : il s'arrête avant l'envoi.`, confirm: "Lancer" }))) return;
+    busy(btn, async () => {
+      try { const r = await api("/api/launch", { method: "POST", body: {} }); S.me.paused = false; toast(`${plural(r.launched, "candidature lancée", "candidatures lancées")}.`); await load(); viewHome(); }
+      catch (x) { toast(x.message, "error"); }
+    });
+  });
   $app.querySelector("[data-jump]")?.addEventListener("click", (e) => { e.preventDefault(); const t = document.getElementById(`todo-${e.currentTarget.dataset.jump}`); t?.scrollIntoView({ behavior: "smooth", block: "center" }); t?.querySelector("input, button")?.focus({ preventScroll: true }); });
   $app.querySelectorAll("[data-og-link]").forEach((a) => a.addEventListener("click", () => { UI.offerGroup = a.dataset.ogLink; }));
   $app.querySelectorAll("[data-g-link]").forEach((a) => a.addEventListener("click", () => { UI.appGroup = a.dataset.gLink; }));

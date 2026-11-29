@@ -173,10 +173,12 @@ class SettingsIn(BaseModel):
 
 
 @router.put("/settings")
-def put_settings(body: SettingsIn, user: User = Depends(current_user)):
+def put_settings(body: SettingsIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    from ..services import pipeline
     for k, v in body.model_dump(exclude_none=True).items():
         setattr(user, k, v)
-    return {"ok": True}
+    held = pipeline.hold_queued(db, user) if body.submit_mode == SubmitMode.validate else 0
+    return {"ok": True, "held": held}
 
 
 @router.get("/sites")

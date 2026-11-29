@@ -39,6 +39,16 @@ def discover(db: Session = Depends(get_db, scope="function"), user: User = Depen
 KEEP = (AppStatus.submitted, AppStatus.uncertain)   # déjà envoyées, ou peut-être : on les garde (pas de doublon)
 
 
+class LaunchIn(BaseModel):
+    ids: list[int] | None = None
+
+
+@router.post("/launch")
+def launch(body: LaunchIn, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Le signal de départ : les candidatures prêtes partent, dans la limite quotidienne."""
+    return {"launched": pipeline.launch(db, user, body.ids)}
+
+
 @router.post("/reset")
 def reset(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     """Repartir de zéro : efface les offres et les candidatures non envoyées, puis relance la recherche.
