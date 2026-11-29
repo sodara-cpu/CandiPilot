@@ -90,7 +90,7 @@ def next_job(db: Session, user: User, reads: bool = False) -> dict | None:
     if not app:
         return read_job(db, user) if reads else None
     pipeline.transition(db, app, AppStatus.applying, "Prise en charge par l'extension")
-    url = app.proof.get("resume_url") or app.offer.url
+    url = form_url(app.proof.get("resume_url") or app.offer.url)
     return {"kind": "apply", "application_id": app.id, "url": url, "company": app.offer.company, "title": app.offer.title,
             "files": {k: v for k, v in (("cv", app.tailored_cv_id or (user.profile.cv_document_id if user.profile else None)),
                                          ("letter", app.letter_id)) if v}}
@@ -107,6 +107,17 @@ def _context(user: User, app: Application, level: SiteLevel) -> dict:
 
 def _stop(app: Application, status: str, message: str, keep_tab: bool = False) -> dict:
     return {"actions": [], "stop": True, "status": status, "message": message, "keep_tab": keep_tab}
+
+
+def form_url(url: str) -> str:
+    """Adresse du formulaire de candidature quand l'ATS la rend prévisible (évite la page de description,
+    ses bannières et son bouton « Postuler » parfois invisible)."""
+    u = url.split("#")[0].rstrip("/")
+    if re.match(r"https://jobs\.(eu\.)?lever\.co/[^/]+/[0-9a-f-]{36}$", u):
+        return u + "/apply"
+    if re.match(r"https://jobs\.ashbyhq\.com/[^/]+/[0-9a-f-]{36}$", u):
+        return u + "/application"
+    return url
 
 
 def _need_user(db: Session, user: User, app: Application, reason: str, detail: str, url: str) -> dict:
@@ -250,7 +261,7 @@ def resume_here(db: Session, user: User, app: Application) -> dict | None:
         return None
     app.needs_user_reason, app.needs_user_detail = "", ""
     pipeline.transition(db, app, AppStatus.applying, "Reprise automatique après intervention")
-    return {"application_id": app.id, "url": app.proof.get("resume_url") or app.offer.url, "company": app.offer.company,
+    return {"application_id": app.id, "url": form_url(app.proof.get("resume_url") or app.offer.url), "company": app.offer.company,
             "title": app.offer.title, "files": {k: v for k, v in (("cv", app.tailored_cv_id or (user.profile.cv_document_id if user.profile else None)),
                                                                      ("letter", app.letter_id)) if v}}
 
