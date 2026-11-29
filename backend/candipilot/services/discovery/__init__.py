@@ -96,7 +96,7 @@ def search_all(prefs: dict, settings, sources: list[dict] | None = None,
 
     Les sites carrières publient toutes leurs offres : on ne garde, source par source, que celles dont le titre
     correspond aux métiers visés (`terms`), pour rester léger en mémoire et ne pas faire analyser l'inutile."""
-    from . import adzuna, ats, france_travail
+    from . import adzuna, ats, careers, france_travail
 
     out: list[JobPosting] = []
     errors: list[str] = []
@@ -109,6 +109,10 @@ def search_all(prefs: dict, settings, sources: list[dict] | None = None,
     keep = title_matcher(terms if terms is not None else (prefs.get("jobs") or []))
     for s in srcs:
         runs.append((f"{s['platform']}:{s['token']}", lambda c, s=s: ats.fetch(c, s["platform"], s["token"], s.get("company", ""), keep)))
+    if getattr(settings, "careers_sites", False) and sources is None:
+        queries = [j for j in (prefs.get("jobs") or []) if j.strip()]
+        for key in careers.SITES:
+            runs.append((f"site:{key}", lambda c, key=key: careers.fetch(c, key, queries, keep)))
     with http() as client:
         for name, fn in runs:
             try:

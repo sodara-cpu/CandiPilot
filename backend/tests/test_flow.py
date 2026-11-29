@@ -228,3 +228,43 @@ def test_claude_sans_credit_reporte_et_informe(client, monkeypatch, fake_sources
     worker.drain(20)
     d = client.get("/api/dashboard").json()
     assert d["unscored"] == 0 and d["brain_issue"] == ""
+
+
+def test_sites_carrieres_banques():
+    """Page de recherche HTML + fiche JSON-LD (BNP/SG) et API JSON (BPCE), filtrées par titre."""
+    import json as _json
+
+    import httpx
+
+    from candipilot.services.discovery import careers, title_matcher
+
+    search = ('<html><a href="/emploi-carriere/offre-emploi/stage-sales-trading">STAGE Stage Sales &amp; Trading Actions PARIS</a>'
+              '<a href="/emploi-carriere/offre-emploi/developpeur-java">CDI Développeur Java PARIS</a>'
+              '<a href="/emploi-carriere/toutes-offres-emploi/digital">Digital</a></html>')
+    ld = {"@context": "https://schema.org", "@type": "JobPosting", "title": "Stage - Sales & Trading Actions (F/H)",
+          "description": "<p>Assister le desk actions</p>", "employmentType": "Stage", "datePosted": "2026-11-20",
+          "jobLocation": {"@type": "Place", "address": {"addressLocality": "Paris", "addressCountry": "FR"}}}
+    detail = f'<html><script type="application/ld+json">{_json.dumps(ld)}</script></html>'
+
+    def handler(req: httpx.Request):
+        if req.url.host == "group.bnpparibas":
+            return httpx.Response(200, text=search if "toutes-offres" in req.url.path else detail)
+        if req.url.host == "recrutement.bpce.fr" and req.method == "POST":
+            return httpx.Response(200, json={"data": {"items": [
+                {"post_id": 7, "title": "Stage - 6 mois - Sales Trading Taux F/H", "brand": ["Natixis CIB France"],
+                 "contract": ["Stage"], "localisation": "Paris", "link": {"url": "/job/stage-sales-trading-taux"}},
+                {"post_id": 8, "title": "Conseiller clientèle", "brand": ["Caisse d'Epargne"], "contract": ["CDI"],
+                 "localisation": "Lyon", "link": {"url": "/job/conseiller"}}]}})
+        if req.url.host == "recrutement.bpce.fr":
+            return httpx.Response(200, json={"content": {"main": {"text": "<p>Desk taux, pricing</p>"}}})
+        return httpx.Response(404)
+
+    keep = title_matcher(["sales & trading", "sales trading"])
+    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+        bnp = careers.fetch(c, "bnpparibas", ["Sales & Trading"], keep)
+        bpce = careers.fetch(c, "bpce", ["Sales & Trading"], keep)
+    assert [(p.title, p.location, p.contract) for p in bnp] == [("Stage - Sales & Trading Actions (F/H)", "Paris, FR", "Stage")]
+    assert "desk actions" in bnp[0].description
+    assert [(p.title, p.company, p.url) for p in bpce] == [("Stage - 6 mois - Sales Trading Taux F/H", "Natixis CIB France",
+                                                            "https://recrutement.bpce.fr/job/stage-sales-trading-taux")]
+    assert "Desk taux" in bpce[0].description

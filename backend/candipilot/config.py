@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     adzuna_app_key: str = Field("", alias="ADZUNA_APP_KEY")
     # Lire les portails ATS du catalogue d'entreprises (désactivé en test : pas de réseau).
     catalog_sources: bool = Field(True, alias="CANDIPILOT_CATALOG_SOURCES")
+    careers_sites: bool = Field(True, alias="CANDIPILOT_CAREERS_SITES")   # sites carrières des banques
 
     # Notifications.
     brevo_api_key: str = Field("", alias="CANDIPILOT_BREVO_API_KEY")
