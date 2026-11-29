@@ -832,3 +832,12 @@ details.offer[open] > summary { border-bottom: 1px solid var(--line); }
 .lift-track:hover { background: var(--surface-2); }
 .lift-win { min-height: 14px; }
 @media (max-width: 900px) { #ocount { scroll-margin-top: 76px; } }
+
+/* champs intelligents : liste de suggestions sous le champ */
+.field { position: relative; }
+.suggest { position: absolute; z-index: 30; left: 0; right: 0; margin: 0; padding: 4px; list-style: none; max-height: 300px; overflow: auto;
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: var(--shadow-float); }
+.suggest li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3); padding: 9px 10px; border-radius: 8px; cursor: pointer; }
+.suggest li small { color: var(--ink-3); font: var(--t-caption); }
+.suggest li:hover, .suggest li[aria-selected="true"] { background: var(--action-soft); color: var(--action); }
+input[type=date] { min-height: var(--touch); }

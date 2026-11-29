@@ -276,14 +276,128 @@ function viewAuth(mode) {
   f.email.focus();
 }
 
+// ================================================================ champs intelligents
+// Liste de suggestions accessible (combobox ARIA) : flèches, Entrée, Échap ; la frappe libre reste toujours possible.
+const fold = (x) => x.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+let suggestSeq = 0;
+function attachSuggest(input, source, onPick) {
+  const id = `sg-${++suggestSeq}`, list = document.createElement("ul");
+  list.id = id; list.className = "suggest"; list.setAttribute("role", "listbox"); list.hidden = true;
+  (input.closest(".tags") || input).insertAdjacentElement("afterend", list);
+  Object.assign(input, { autocomplete: "off" });
+  input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-controls", id); input.setAttribute("aria-expanded", "false");
+  let items = [], active = -1, t, seq = 0;
+  const close = () => { list.hidden = true; active = -1; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); };
+  const paint = () => {
+    list.innerHTML = items.map((it, i) => `<li role="option" id="${id}-${i}" aria-selected="${i === active}"><span>${esc(it.label)}</span>${it.hint ? `<small>${esc(it.hint)}</small>` : ""}</li>`).join("");
+    const anchor = input.closest(".tags") || input;   // juste sous le champ (le conteneur est une grille)
+    list.style.top = `${anchor.offsetTop + anchor.offsetHeight + 4}px`;
+    list.hidden = !items.length; input.setAttribute("aria-expanded", String(!!items.length));
+    if (active >= 0) input.setAttribute("aria-activedescendant", `${id}-${active}`); else input.removeAttribute("aria-activedescendant");
+  };
+  const pick = (i) => { const it = items[i]; if (!it) return; close(); onPick(it.value ?? it.label); };
+  input.addEventListener("input", () => {
+    clearTimeout(t); const q = input.value.trim(), my = ++seq;
+    if (q.length < 1) { items = []; close(); return; }
+    t = setTimeout(async () => { const r = await source(q); if (my !== seq) return; items = r.slice(0, 8); active = -1; paint(); }, 120);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (list.hidden) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); active = (active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; paint(); }
+    else if (e.key === "Enter" && active >= 0) { e.preventDefault(); e.stopImmediatePropagation(); pick(active); }
+    else if (e.key === "Escape") { e.stopPropagation(); close(); }
+  }, true);
+  list.addEventListener("mousedown", (e) => { e.preventDefault(); const li = e.target.closest("li"); if (li) pick([...list.children].indexOf(li)); });
+  input.addEventListener("blur", () => setTimeout(close, 120));
+}
+const ranked = (pool, q) => { const f = fold(q); return pool.filter((x) => fold(x.label).includes(f)).sort((a, b) => (fold(a.label).indexOf(f) > 0) - (fold(b.label).indexOf(f) > 0)); };
+// Lieux : grandes villes, régions et places financières d'abord (hors ligne), puis toutes les communes de France (API publique geo.api.gouv.fr).
+const PLACES = ["France", "Télétravail", "Île-de-France", "Paris", "La Défense", "Lyon", "Marseille", "Toulouse", "Nice", "Nantes", "Strasbourg", "Montpellier", "Bordeaux", "Lille",
+  "Rennes", "Reims", "Toulon", "Grenoble", "Dijon", "Angers", "Nîmes", "Clermont-Ferrand", "Aix-en-Provence", "Le Mans", "Brest", "Tours", "Amiens", "Limoges", "Annecy", "Metz",
+  "Besançon", "Orléans", "Rouen", "Mulhouse", "Caen", "Nancy", "Saint-Étienne", "Le Havre", "Poitiers", "Pau", "La Rochelle", "Avignon", "Boulogne-Billancourt", "Neuilly-sur-Seine",
+  "Nanterre", "Courbevoie", "Puteaux", "Issy-les-Moulineaux", "Saint-Denis", "Montrouge", "Levallois-Perret", "Rueil-Malmaison", "Versailles", "Massy", "Lesquin", "Sophia Antipolis",
+  "Auvergne-Rhône-Alpes", "Hauts-de-France", "Provence-Alpes-Côte d'Azur", "Occitanie", "Nouvelle-Aquitaine", "Grand Est", "Bretagne", "Normandie", "Pays de la Loire",
+  "Centre-Val de Loire", "Bourgogne-Franche-Comté", "Corse", "Monaco", "Luxembourg", "Genève", "Zurich", "Bruxelles", "Londres", "Francfort", "Amsterdam", "Milan", "Madrid",
+  "Dublin", "New York", "Singapour", "Hong Kong", "Dubaï", "Montréal", "Abidjan", "Dakar", "Casablanca", "Tunis"].map((label) => ({ label }));
+const geoCache = new Map();
+async function placeSource(q) {
+  const local = ranked(PLACES, q);
+  if (q.length < 2 || local.length >= 8) return local;
+  if (!geoCache.has(q)) geoCache.set(q, fetch(`https://geo.api.gouv.fr/communes?nom=${encodeURIComponent(q)}&fields=nom,codeDepartement,population&boost=population&limit=8`)
+    .then((r) => r.ok ? r.json() : []).catch(() => []));
+  const seen = new Set(local.map((x) => fold(x.label)));
+  const far = (await geoCache.get(q)).filter((c) => !seen.has(fold(c.nom))).map((c) => ({ label: c.nom, hint: c.codeDepartement ? `${c.codeDepartement}` : "" }));
+  return local.concat(far);
+}
+let JOB_POOL_ = null;
+const jobPool = () => JOB_POOL_ || (JOB_POOL_ = [...new Set([...JOB_IDEAS.flatMap(([, xs]) => xs), "Analyste financier junior", "Analyste M&A", "Analyste crédit corporate", "Analyste risques", "Analyste quantitatif",
+  "Trader", "Assistant trader", "Sales actions", "Sales taux", "Structureur", "Gérant de portefeuille", "Analyste ESG", "Contrôleur financier", "Contrôleur de gestion industriel",
+  "Business Partner Finance", "Responsable FP&A", "Trésorier", "Consolidation", "Comptable", "Auditeur financier", "Auditeur interne", "Consultant finance", "Consultant en stratégie",
+  "Chargé d'affaires entreprises", "Analyste private equity", "Analyste venture capital", "Data analyst finance", "Business analyst", "Chef de projet finance", "Middle office", "Back office"])].map((label) => ({ label })));
+const QUESTIONS = ["Prétentions salariales", "Date de disponibilité", "Durée du stage souhaitée", "Autorisation de travail en France", "Besoin d'un visa ou d'un sponsor",
+  "Permis de conduire", "Mobilité géographique", "Niveau d'anglais", "Profil LinkedIn", "Comment avez-vous connu l'offre ?", "Rythme d'alternance", "Diplôme le plus élevé",
+  "École et promotion", "Années d'expérience", "Préavis", "Télétravail souhaité"].map((label) => ({ label }));
+const companyPool = () => [...new Set((S.apps || []).map((a) => a.offer.company).filter(Boolean))].map((label) => ({ label }));
+// Dates : la saisie libre d'hier (« mars 2027 », « 15 avril 2027 », « 15/04/2027 ») est convertie pour le calendrier.
+const MONTHS = ["janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout", "septembre", "octobre", "novembre", "decembre"];
+function toIsoDate(v) {
+  const x = fold(String(v || "").trim()); if (!x) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(x)) return x;
+  let m = x.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/); if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  m = x.match(/^(?:(\d{1,2})(?:er)?\s+)?([a-z]+)\s+(\d{4})$/); if (m && MONTHS.indexOf(m[2]) >= 0) return `${m[3]}-${String(MONTHS.indexOf(m[2]) + 1).padStart(2, "0")}-${(m[1] || "1").padStart(2, "0")}`;
+  return "";
+}
+const frDate = (iso) => iso ? new Date(`${iso}T12:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : "";
+// Téléphone : « 0612345678 » devient « 06 12 34 56 78 » ; « 33612… » devient « +33 6 12 34 56 78 ».
+function tidyPhone(v) {
+  const d = v.replace(/[^\d+]/g, "");
+  if (/^0\d{9}$/.test(d)) return d.replace(/(\d{2})(?=\d)/g, "$1 ").trim();
+  const m = d.match(/^(?:\+|00)33(\d{9})$/); if (m) return `+33 ${m[1][0]} ${m[1].slice(1).replace(/(\d{2})(?=\d)/g, "$1 ").trim()}`;
+  return v.trim();
+}
+function tidyLinkedin(v) {
+  const x = v.trim(); if (!x) return "";
+  const m = x.match(/(?:https?:\/\/)?(?:[a-z]{2,3}\.)?linkedin\.com\/(in|pub)\/([^/?#\s]+)/i);
+  return m ? `https://www.linkedin.com/${m[1].toLowerCase()}/${m[2]}` : x;
+}
+// Entreprise devinée depuis le lien d'une annonce (sites carrières courants).
+function companyFromUrl(u) {
+  try {
+    const url = new URL(u), h = url.hostname, seg = url.pathname.split("/").filter(Boolean);
+    const slug = /greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|recruitee\.com|teamtailor\.com/.test(h) ? seg[0]
+      : /welcometothejungle\.com/.test(h) ? seg[seg.indexOf("companies") + 1] : h.replace(/^(www|jobs|careers|carrieres|recrutement)\./, "").split(".")[0];
+    return slug ? slug.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
+  } catch { return ""; }
+}
+function bindSmart(root) {
+  root.querySelectorAll("[data-suggest]:not([data-smart])").forEach((input) => {
+    input.dataset.smart = "1";
+    const src = { places: placeSource, jobs: async (q) => ranked(jobPool(), q), questions: async (q) => ranked(QUESTIONS, q), companies: async (q) => ranked(companyPool(), q) }[input.dataset.suggest];
+    if (!src) return;
+    const box = input.closest("[data-tags]");
+    attachSuggest(input, src, (v) => {
+      if (box) { input.value = v; input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); }
+      else { input.value = v; input.dispatchEvent(new Event("change", { bubbles: true })); }
+      input.focus();
+    });
+  });
+  root.querySelectorAll("input[name=phone]").forEach((i) => i.addEventListener("blur", () => { i.value = tidyPhone(i.value); }));
+  root.querySelectorAll("input[name=linkedin_url]").forEach((i) => i.addEventListener("blur", () => { i.value = tidyLinkedin(i.value); }));
+  root.querySelectorAll("input[type=date][data-pretty]").forEach((i) => {
+    const out = root.querySelector(`#${i.dataset.pretty}`), show = () => { if (out) out.textContent = i.value ? `Soit le ${frDate(i.value)}.` : out.dataset.empty || ""; };
+    i.addEventListener("change", show); show();
+  });
+}
+
 // ================================================================ champs réutilisables
 const tagHtml = (v) => `<span class="tag" data-v="${esc(v)}">${esc(v)}<button type="button" aria-label="Retirer ${esc(v)}">${icon("x", "ico-s")}</button></span>`;
-function tagsField(name, label, values, placeholder, hint) {
-  return `<div class="field"><span class="label" id="${name}-l">${label}</span>
-    <div class="tags" data-tags="${name}">${values.map(tagHtml).join("")}<input type="text" aria-labelledby="${name}-l" aria-describedby="${name}-h" placeholder="${esc(placeholder)}"></div>
+function tagsField(name, label, values, placeholder, hint, suggest = "") {
+  return `<div class="field suggest-host"><span class="label" id="${name}-l">${label}</span>
+    <div class="tags" data-tags="${name}">${values.map(tagHtml).join("")}<input type="text" aria-labelledby="${name}-l" aria-describedby="${name}-h" placeholder="${esc(placeholder)}" ${suggest ? `data-suggest="${suggest}"` : ""}></div>
     <span class="hint" id="${name}-h">${hint}</span></div>`;
 }
 function bindTags(root) {
+  setTimeout(() => bindSmart(root));       // suggestions, calendrier, mise en forme : après le rendu
   root.querySelectorAll("[data-tags]").forEach((box) => {
     const input = box.querySelector("input");
     const add = () => {
@@ -336,21 +450,22 @@ function bindIdeas(root) {
 }
 function prefsFields(p) {
   return `<p class="caption" style="margin:0">Métiers, lieux, contrats et mots à éviter sont <b>obligatoires</b> : une offre qui sort de ces critères n'est jamais retenue. La date de disponibilité et l'exigence guident le classement.</p>
-    ${tagsField("jobs", "Métiers recherchés", p.jobs, "Ex. contrôleur de gestion, puis Entrée", "Un métier par étiquette : chacun fait l'objet de sa propre recherche.")}
+    ${tagsField("jobs", "Métiers recherchés", p.jobs, "Ex. contrôleur de gestion, puis Entrée", "Un métier par étiquette : chacun fait l'objet de sa propre recherche.", "jobs")}
     ${ideasHtml(p.jobs)}
-    ${tagsField("locations", "Lieux", p.locations, "Ex. Lyon, Télétravail", "Écris « France » pour tout le pays.")}
+    ${tagsField("locations", "Lieux", p.locations, "Ex. Lyon, Télétravail", "Commence à taper : villes, régions, « France » pour tout le pays, « Télétravail ».", "places")}
     <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="label" style="margin-bottom:6px">Contrats</legend><div class="chips">
       ${CONTRACTS.map(([v, l]) => `<label class="chip"><input type="checkbox" name="contracts" value="${v}" ${p.contracts.includes(v) ? "checked" : ""}><span>${l}</span></label>`).join("")}
     </div><span class="hint">Sans choix, tous les contrats sont pris en compte.</span></fieldset>
     <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="label" style="margin-bottom:6px">Exigence ${tip("Seules les offres au moins à ce niveau de pertinence reçoivent une candidature. Le niveau est évalué à partir de ton CV et de tes critères.", "start")}</legend>
       <div class="options">${LEVELS_OF_FIT.map(([v, l, d]) => `<label class="option"><input type="radio" name="min_score" value="${v}" ${Number(p.min_score) === v ? "checked" : ""}><span><b>${l}</b><span>${d}</span></span></label>`).join("")}</div></fieldset>
-    <div class="grid-2"><div class="field"><label class="label" for="p-start">Disponible à partir de</label><input id="p-start" type="text" name="start_date" value="${esc(p.start_date)}" placeholder="Ex. 15 avril 2027" aria-describedby="p-start-h"><span class="hint" id="p-start-h">Une offre qui démarre clairement avant cette date est écartée.</span></div></div>
-    ${tagsField("exclusions", "Entreprises ou mots à éviter", p.exclusions, "Ex. une entreprise où tu as déjà postulé", "Une offre contenant l'un de ces mots dans son titre ou son entreprise est écartée.")}`;
+    <div class="grid-2"><div class="field"><label class="label" for="p-start">Disponible à partir de</label><input id="p-start" type="date" name="start_date" value="${esc(toIsoDate(p.start_date))}" min="${new Date().toISOString().slice(0, 10)}" data-pretty="p-start-v" aria-describedby="p-start-v p-start-h"><span class="hint" id="p-start-v" data-empty="${toIsoDate(p.start_date) || !p.start_date ? "" : esc(`Valeur actuelle : « ${p.start_date} ». Choisis la date dans le calendrier.`)}"></span><span class="hint" id="p-start-h">Une offre qui démarre clairement avant cette date est écartée.</span></div></div>
+    ${tagsField("exclusions", "Entreprises ou mots à éviter", p.exclusions, "Ex. une entreprise où tu as déjà postulé", "Une offre contenant l'un de ces mots dans son titre ou son entreprise est écartée.", "companies")}`;
 }
 const readPrefs = (f) => ({
   jobs: readTags(f, "jobs"), locations: readTags(f, "locations"), exclusions: readTags(f, "exclusions"),
   contracts: [...f.querySelectorAll("[name=contracts]:checked")].map((c) => c.value),
-  min_score: Number(f.querySelector("[name=min_score]:checked")?.value || 70), start_date: f.start_date.value.trim(),
+  min_score: Number(f.querySelector("[name=min_score]:checked")?.value || 70),
+  start_date: f.start_date.value || (toIsoDate(S.me?.preferences?.start_date) ? "" : (S.me?.preferences?.start_date || "")),
 });
 
 function identityFields(p) {
@@ -358,8 +473,9 @@ function identityFields(p) {
     <input id="${id}" type="${type}" name="${name}" value="${esc(val)}" ${ac ? `autocomplete="${ac}"` : ""} ${extra} ${hint ? `aria-describedby="${id}-h"` : ""}>${hint ? `<span class="hint" id="${id}-h">${hint}</span>` : ""}</div>`;
   return `<div class="grid-2">${fld("i-fn", "Prénom", "first_name", p.first_name, "text", "given-name", "required")}${fld("i-ln", "Nom", "last_name", p.last_name, "text", "family-name", "required")}</div>
     ${fld("i-em", "E-mail de candidature", "contact_email", p.contact_email, "email", "email", "required", "Saisi dans les formulaires et sur les pages de connexion des sites. Quand un site te demande de te connecter, tu n'as plus que ton mot de passe à taper.")}
-    <div class="grid-2">${fld("i-ph", "Téléphone", "phone", p.phone, "tel", "tel", "", "Donné aux recruteurs dans les formulaires.")}${fld("i-ci", "Ville", "city", p.city, "text", "address-level2")}</div>
-    <div class="grid-2">${fld("i-li", "Profil LinkedIn", "linkedin_url", p.linkedin_url, "url", "url", 'placeholder="https://www.linkedin.com/in/…"', "Facultatif.")}${fld("i-av", "Disponibilité", "availability", p.availability, "text", "", 'placeholder="Ex. immédiate, préavis d&#39;un mois"')}</div>`;
+    <div class="grid-2">${fld("i-ph", "Téléphone", "phone", p.phone, "tel", "tel", "", "Donné aux recruteurs dans les formulaires.")}${fld("i-ci", "Ville", "city", p.city, "text", "address-level2", 'data-suggest="places"')}</div>
+    <div class="grid-2">${fld("i-li", "Profil LinkedIn", "linkedin_url", p.linkedin_url, "url", "url", 'placeholder="https://www.linkedin.com/in/…"', "Facultatif.")}${fld("i-av", "Disponibilité", "availability", p.availability, "text", "", 'placeholder="Ex. immédiate, préavis d&#39;un mois" list="av-list"')}</div>
+    <datalist id="av-list"><option value="Immédiate"><option value="Préavis d'un mois"><option value="Préavis de deux mois"><option value="Préavis de trois mois"><option value="Après mes examens"><option value="Stage de fin d'études, 6 mois"></datalist>`;
 }
 const readIdentity = (f) => Object.fromEntries(["first_name", "last_name", "contact_email", "phone", "city", "linkedin_url", "availability"].map((k) => [k, f[k].value.trim()]));
 function checkIdentity(f, body) {
@@ -964,6 +1080,9 @@ async function viewOffers() {
       UI.offerGroup = b.dataset.og; $app.querySelectorAll("[data-og]").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); reload();
     }));
   }
+  const addForm = document.getElementById("add");
+  addForm.url.addEventListener("change", () => { if (!addForm.company.value.trim()) addForm.company.value = companyFromUrl(addForm.url.value.trim()); });
+  addForm.url.addEventListener("paste", () => setTimeout(() => { if (!addForm.company.value.trim()) addForm.company.value = companyFromUrl(addForm.url.value.trim()); }));
   document.getElementById("add").addEventListener("submit", (e) => {
     e.preventDefault(); const f = e.target;
     if (!/^https?:\/\//.test(f.url.value.trim())) { fieldError(f, "Colle le lien complet de l'annonce, qui commence par https://", "[name=url]"); return; }
@@ -980,7 +1099,7 @@ async function viewOffers() {
 // ================================================================ réglages
 const TABS = [["profil", "Profil et CV"], ["recherche", "Recherche"], ["autorisations", "Autorisations"], ["reponses", "Réponses mémorisées"], ["extension", "Extension"], ["suivi", "Suivi Google Sheet"], ["donnees", "Données et compte"]];
 const SITE_LEVELS = [["auto", "Envoi automatique"], ["prefill", "Rempli, envoyé par moi"], ["forbidden", "Ne jamais postuler"]];
-const qaRow = (q, a, i) => `<div class="qa"><label class="sr-only" for="q-${i}">Question</label><input id="q-${i}" type="text" value="${esc(q)}" placeholder="Question, ex. Prétentions salariales">
+const qaRow = (q, a, i) => `<div class="qa"><label class="sr-only" for="q-${i}">Question</label><input id="q-${i}" type="text" value="${esc(q)}" placeholder="Question, ex. Prétentions salariales" data-suggest="questions">
   <label class="sr-only" for="r-${i}">Réponse</label><input id="r-${i}" type="text" value="${esc(a)}" placeholder="Ta réponse"><button type="button" class="icon-btn" data-rm aria-label="Retirer cette réponse">${icon("x")}</button></div>`;
 
 async function viewSettings(tab = "profil") {
@@ -1077,7 +1196,7 @@ async function viewSettings(tab = "profil") {
   if (tab === "profil") bindCv(() => { toast("CV remplacé."); viewSettings("profil"); });
   document.getElementById("qa-add")?.addEventListener("click", () => {
     document.getElementById("qa-empty")?.remove();
-    const box = document.getElementById("qa"); box.insertAdjacentHTML("beforeend", qaRow("", "", Date.now())); box.lastElementChild.querySelector("input").focus();
+    const box = document.getElementById("qa"); box.insertAdjacentHTML("beforeend", qaRow("", "", Date.now())); bindSmart(box); box.lastElementChild.querySelector("input").focus();
   });
   document.getElementById("qa")?.addEventListener("click", (e) => { const b = e.target.closest("[data-rm]"); if (b) b.closest(".qa").remove(); });
   $app.querySelectorAll("[data-site]").forEach((sel) => sel.addEventListener("change", async () => {
