@@ -554,6 +554,7 @@ function viewHome() {
   const status = S.me.paused ? "Le pilote est en pause : aucune candidature ne part."
     : you.length ? `${plural(you.length, "candidature attend", "candidatures attendent")} ton intervention.`
     : isNew ? "Ta recherche est prête. Il ne reste qu'à lancer la première recherche d'offres."
+    : S.dash.unscored && !run.length ? "Les offres trouvées sont en cours d'analyse. Seules celles qui atteignent ton niveau d'exigence deviennent des candidatures."
     : "Tout avance sans toi. Tu seras prévenu par e-mail si un site te demande quelque chose.";
   const notices = [];
   if (S.dash.brain_issue) notices.push(`<div class="notice"><span class="tile amber" aria-hidden="true">${icon("alert")}</span><div><b>L'analyse des offres est en pause</b><p class="muted">${esc(S.dash.brain_issue)} ${S.dash.unscored ? `${plural(S.dash.unscored, "offre trouvée attend", "offres trouvées attendent")} et ` : "Les offres "}seront analysées automatiquement dès que le service répond de nouveau.</p></div></div>`);
@@ -596,7 +597,8 @@ function viewHome() {
       question: `${first.offer.company} te pose une question` }[first.needs_user_reason]
       || { prefilled: `Le formulaire ${first.offer.company} est prêt à partir`, uncertain: `Vérifie l'envoi chez ${first.offer.company}`,
            awaiting_validation: `Valide ta candidature chez ${first.offer.company}` }[first.status] || first.offer.company)
-    : isNew ? "Lance ta première recherche" : S.me.paused ? "Le pilote est en pause" : "Tout avance sans toi";
+    : isNew ? "Lance ta première recherche" : S.me.paused ? "Le pilote est en pause"
+    : S.dash.unscored && !run.length ? "Tri des offres en cours" : "Tout avance sans toi";
   const nextMeta = first ? `<span>${icon("file")}${esc(first.offer.title)}</span>${first.offer.location ? `<span>${icon("home")}${esc(first.offer.location)}</span>` : ""}`
     : isNew ? `<span>${icon("search")}${esc(pr.jobs.join(", "))}</span>${pr.locations.length ? `<span>${icon("home")}${esc(pr.locations.join(", "))}</span>` : ""}`
     : `<span>${icon("clock")}${plural(run.length, "candidature en préparation", "candidatures en préparation")}</span><span>${icon("check")}${plural(sent.length, "envoyée", "envoyées")} au total</span>`;

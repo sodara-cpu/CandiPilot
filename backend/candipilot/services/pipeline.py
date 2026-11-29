@@ -6,6 +6,7 @@ est la seule source de vérité ; Claude propose, ces règles déterministes aut
 from __future__ import annotations
 
 import logging
+import re
 from datetime import timedelta
 
 from sqlalchemy import func, select
@@ -157,6 +158,21 @@ def run_discover(db: Session, user: User, sources: list[dict] | None = None) -> 
 
 # ---------------------------------------------------------------- 2. analyse
 
+_FOREIGN = re.compile(r"\b(usa|united states|u\.s\.|new york|san francisco|chicago|texas|california|seattle|boston|austin|"
+                      r"canada|toronto|montreal|mexico|brazil|united kingdom|\buk\b|england|london|dublin|ireland|"
+                      r"germany|deutschland|berlin|munich|spain|madrid|barcelona|italy|milan|netherlands|amsterdam|"
+                      r"belgium|brussels|portugal|lisbon|switzerland|zurich|geneva|poland|warsaw|sweden|stockholm|"
+                      r"denmark|copenhagen|norway|finland|india|bangalore|singapore|japan|tokyo|china|australia|sydney|"
+                      r"dubai|israel|tel aviv|emea remote|apac|latam)\b", re.I)
+_FRANCE = re.compile(r"\b(france|paris|lyon|marseille|lille|toulouse|nantes|bordeaux|nice|strasbourg|rennes|montpellier|"
+                     r"grenoble|la défense|ile-de-france|île-de-france|fr)\b", re.I)
+
+
+def _abroad(location: str) -> bool:
+    """Vrai si l'offre est clairement hors de France (et ne mentionne aucun lieu français)."""
+    return bool(_FOREIGN.search(location)) and not _FRANCE.search(location)
+
+
 def prefilter(prefs: dict, o: Offer) -> str:
     """Critères stricts vérifiés sans IA (économise les appels). Renvoie la raison du rejet, sinon ''."""
     text = f"{o.title} {o.company} {o.description}".lower()
@@ -171,6 +187,8 @@ def prefilter(prefs: dict, o: Offer) -> str:
         if not any(any(a in oc for a in aliases.get(c, (c,))) for c in contracts):
             return f"Contrat {o.contract} hors critères"
     locs = [l.lower() for l in prefs.get("locations") or []]
+    if locs and o.location and "france" in locs and _abroad(o.location) and not o.remote:
+        return f"Lieu {o.location} hors de France"
     if locs and o.location and "france" not in locs:
         remote_ok = any(l in ("télétravail", "teletravail", "remote") for l in locs) and (o.remote or "remote" in text)
         if not remote_ok and not any(l in o.location.lower() for l in locs):
