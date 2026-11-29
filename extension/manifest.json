@@ -24,6 +24,7 @@
     {
       "matches": [
         "https://candipilot.onrender.com/*",
+        "https://candipilot-v2.onrender.com/*",
         "http://127.0.0.1/*",
         "http://localhost/*"
       ],
