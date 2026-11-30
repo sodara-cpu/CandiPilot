@@ -160,6 +160,10 @@ def brain_issue(db: Session, user_id: int, admin: bool = False) -> str:
         return ""
     if db.scalar(select(Event.id).where(Event.user_id == user_id, Event.kind == "match", Event.id > last.id).limit(1)):
         return ""
+    # Clé Claude ajoutée ou remplacée depuis : l'ancien blocage ne vaut plus (l'analyse repart avec la nouvelle clé).
+    if db.scalar(select(Event.id).where(Event.user_id == user_id, Event.kind == "account", Event.message.like("Clé Claude%"),
+                                        Event.id > last.id).limit(1)):
+        return ""
     data = last.data or {}
     if data.get("cause") == "nokey":
         return NOKEY_TEXT

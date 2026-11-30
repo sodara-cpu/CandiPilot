@@ -95,3 +95,17 @@ def test_compte_sans_cle_prevenu_et_pas_d_onglet(client, monkeypatch, real_brain
         assert not db.query(Event).filter_by(kind="ops_alert", user_id=u.id).count()       # pas l'affaire de l'exploitant
     assert "Clé Claude" in client.get("/api/dashboard").json()["brain_issue"]
     assert client.get("/api/agent/next?v=3.1.0", headers=ext).json()["job"] is None
+
+
+def test_cle_ajoutee_efface_le_blocage(client, monkeypatch, real_brains):
+    """Compte bloqué faute de clé : dès que la clé est enregistrée, l'accueil n'affiche plus le blocage."""
+    monkeypatch.setattr(real_brains, "secret_key", "secret-de-test")
+    monkeypatch.setattr(userkeys, "check", lambda k: "")
+    _signup(client, "debloque@test.fr")
+    with SessionLocal() as db:
+        u = db.query(User).filter_by(email="debloque@test.fr").one()
+        pipeline.flag_brain_issue(db, u.id, "nokey")
+        db.commit()
+    assert client.get("/api/dashboard").json()["brain_issue"]
+    assert client.put("/api/claude-key", json={"key": KEY}).status_code == 200
+    assert client.get("/api/dashboard").json()["brain_issue"] == ""
