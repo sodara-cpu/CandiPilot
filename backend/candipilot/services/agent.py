@@ -322,6 +322,8 @@ def _decide(db: Session, user: User, app: Application, level: SiteLevel, snapsho
             return d, "rules"
         why = why or "page hors des règles"
         tier = "fast"
+    if tier == "fast" and s.model_agent == s.model_smart:
+        tier = "smart"                     # même modèle aux deux niveaux : pas de second appel identique
     if tier == "fast":
         if why:
             pipeline.journal(db, user.id, "agent_step", f"Claude Haiku prend le relais : {why}", app.id, state="escalate", tier="fast")

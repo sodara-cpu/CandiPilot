@@ -69,8 +69,10 @@ def test_cout_reel_compte_par_candidature_et_visible_de_l_exploitant(client, sen
     assert client.get("/api/usage").status_code == 403
     monkeypatch.setattr(get_settings(), "admin_emails", "cout@test.fr")
     cost = client.get(f"/api/applications/{aid}").json()["cost"]
-    # match (Haiku) : 2000 × 0,10 + 300 × 0,50 ; CV et lettre (Sonnet) : 2 × (2000 × 2 + 300 × 10), par million de jetons.
-    assert cost["total_usd"] == pytest.approx((2000 * 0.10 + 300 * 0.50 + 2 * (2000 * 2 + 300 * 10)) / 1e6, abs=1e-6)
+    # 3 appels (analyse, CV, lettre) de 2000 jetons d'entrée et 300 de sortie, au tarif du modèle configuré.
+    s = get_settings()
+    attendu = sum(usage.cost(m, 2000, 300) for m in (s.model_fast, s.model_smart, s.model_smart))
+    assert cost["total_usd"] == pytest.approx(attendu, abs=1e-6)
     assert [line["purpose"] for line in cost["lines"]] == ["match", "cv", "letter"]
     s = client.get("/api/usage").json()
     assert s["total_usd"] >= cost["total_usd"] and "Analyse de l'offre" in s["by_purpose"]
@@ -161,6 +163,9 @@ class Tiered(brain.FakeBrain):
 
 
 def _careers_job(client, monkeypatch, email, v="3.0.2"):
+    # Les niveaux se testent avec deux modèles distincts (en production les deux peuvent être Sonnet).
+    monkeypatch.setattr(get_settings(), "model_agent", HAIKU)
+    monkeypatch.setattr(get_settings(), "model_smart", SONNET)
     ext = _signup(client, email)
     client.post("/api/offers", json={"url": "https://careers.acme.fr/job/1", "title": "Analyste financier", "company": "Acme",
                                       "location": "Paris", "description": "Analyste financier, Excel"})
@@ -264,3 +269,34 @@ def test_diagnostic_exploitant(client, sent, monkeypatch):
     rows = client.get("/api/ops/accounts").json()
     me = next(r for r in rows if r["email"] == "diag@test.fr")
     assert "offers" in me and "motifs_ecartees" in me and "own_key" in me
+
+
+def test_reanalyse_renvoie_les_offres_notees(client, sent, monkeypatch, fake_sources):
+    """Changement de modèle : les offres déjà notées repassent par Claude, les candidatures ne bougent pas."""
+    from test_flow import _discover
+    _signup(client, "reana@test.fr")
+    _discover(client, monkeypatch, fake_sources)
+    before = client.get("/api/offers").json()
+    scored = [o for o in before if (o["score"] or 0) > 0]
+    assert scored
+    taken = {a["offer"]["id"] for a in client.get("/api/applications").json()}
+    r = client.post("/api/offers/reanalyse").json()
+    assert r["queued"] == len([o for o in scored if o["id"] not in taken])
+    after = {o["id"]: o for o in client.get("/api/offers").json()}
+    for o in scored:
+        assert (after[o["id"]]["score"] is None) is (o["id"] not in taken)   # remis à analyser, sauf candidatures
+    worker.drain()
+    assert all((o["score"] or 0) > 0 for o in client.get("/api/offers").json() if o["id"] in {x["id"] for x in scored})
+
+
+def test_meme_modele_aux_deux_niveaux_un_seul_appel(client, sent, monkeypatch):
+    """Sonnet partout : quand le premier niveau hésiterait, pas de second appel au même modèle."""
+    ext, aid = _careers_job(client, monkeypatch, "unseul@test.fr")
+    monkeypatch.setattr(get_settings(), "model_agent", SONNET)
+    b = Tiered(None)
+    brain.set_brain(b)
+    try:
+        _step(client, ext, aid, PAGE)
+    finally:
+        brain.set_brain(None)
+    assert b.models == [SONNET]

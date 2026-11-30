@@ -1602,6 +1602,9 @@ async function viewSettings(tab = "profil") {
       <section class="section"><div class="section-head"><h2>Lettre de référence</h2></div><p class="muted">Colle une lettre dont tu es satisfait : chaque nouvelle lettre en reprendra le ton et la structure.</p>
         <form id="lt" class="stack"><label class="sr-only" for="lt-t">Lettre de référence</label><textarea id="lt-t" name="letter_template">${esc(p.letter_template)}</textarea>${save()}</form></section>`,
     recherche: () => `<form id="f" class="panel panel-pad stack-l" novalidate>${prefsFields(S.me.preferences)}${save()}</form>
+      <section class="section"><div class="section-head"><h2>Refaire l'analyse</h2></div><div class="panel panel-pad stack">
+        <p class="muted">Fait réexaminer par Claude les offres déjà notées, avec tes critères actuels. Les offres devenues des candidatures gardent leur note et ne sont pas touchées. Rien n'est supprimé.</p>
+        <div><button class="btn secondary" type="button" id="reanalyse">${icon("search")}Refaire l'analyse des offres</button></div></div></section>
       <section class="section"><div class="section-head"><h2>Repartir de zéro</h2></div><div class="panel panel-pad stack">
         <p class="muted">Efface les offres trouvées et les candidatures pas encore envoyées, puis relance une recherche avec tes critères actuels. Ton profil, ton CV, tes réponses mémorisées, tes règles de sites et les candidatures déjà envoyées sont conservés.</p>
         <div><button class="btn secondary" type="button" id="reset">${icon("search")}Repartir de zéro</button></div></div></section>`,
@@ -1790,6 +1793,12 @@ async function viewSettings(tab = "profil") {
   document.getElementById("ck-del")?.addEventListener("click", async (e) => {
     if (!confirm("Supprimer ta clé Claude de CandiPilot ?")) return;
     await busy(e.currentTarget, async () => { await api("/api/claude-key", { method: "DELETE" }); S.me = await api("/api/me"); toast("Clé supprimée."); viewSettings("cle"); });
+  });
+  document.getElementById("reanalyse")?.addEventListener("click", async (e) => {
+    await busy(e.currentTarget, async () => {
+      const r = await api("/api/offers/reanalyse", { method: "POST" });
+      toast(r.queued ? `${r.queued} offre(s) renvoyée(s) à l'analyse.` : "Aucune offre à réanalyser.");
+    });
   });
   document.getElementById("delete")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;

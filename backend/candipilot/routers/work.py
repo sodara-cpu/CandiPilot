@@ -133,6 +133,22 @@ def offers_page(group: str = "good", q: str = "", sort: str = "score", offset: i
     return {"items": [_offer(o) for o in rows], "total": total, "counts": counts, "offset": offset, "limit": limit, "marks": marks}
 
 
+@router.post("/offers/reanalyse")
+def reanalyse(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Refait l'analyse des offres déjà notées par Claude (changement de modèle ou de critères de notation).
+    Les offres devenues des candidatures ne sont pas touchées, les offres écartées sans IA non plus."""
+    taken = {a.offer_id for a in db.scalars(select(Application).where(Application.user_id == user.id))}
+    n = 0
+    for o in db.scalars(select(Offer).where(Offer.user_id == user.id, Offer.score.is_not(None), Offer.score > 0)):
+        if o.id in taken:
+            continue
+        o.score, o.score_reasons = None, {}
+        queue.enqueue(db, "match", {"offer_id": o.id}, user.id, dedupe_key=f"rematch:{o.id}:{now().timestamp():.0f}")
+        n += 1
+    pipeline.journal(db, user.id, "status", f"Nouvelle analyse demandée pour {n} offre(s)")
+    return {"queued": n}
+
+
 @router.get("/offers")
 def offers(min_score: int = 0, db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
     rows = db.scalars(select(Offer).where(Offer.user_id == user.id, func.coalesce(Offer.score, 0) >= min_score)

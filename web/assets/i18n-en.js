@@ -1096,4 +1096,9 @@ window.I18N_EN = {
   "Ta clé Claude est refusée par Anthropic : remplace-la dans Réglages, rubrique « Clé Claude ».": "Anthropic rejects your Claude key: replace it in Settings, “Claude key”.",
   "Clé Claude personnelle enregistrée": "Personal Claude key saved",
   "Clé Claude personnelle supprimée": "Personal Claude key deleted",
+  "Refaire l'analyse": "Re-run the analysis",
+  "Fait réexaminer par Claude les offres déjà notées, avec tes critères actuels. Les offres devenues des candidatures gardent leur note et ne sont pas touchées. Rien n'est supprimé.": "Has Claude re-examine the jobs already scored, with your current criteria. Jobs that became applications keep their score and are untouched. Nothing is deleted.",
+  "Refaire l'analyse des offres": "Re-run the job analysis",
+  "Aucune offre à réanalyser.": "No job to re-analyse.",
+  "{} offre(s) renvoyée(s) à l'analyse.": "{} job(s) sent back for analysis.",
 };

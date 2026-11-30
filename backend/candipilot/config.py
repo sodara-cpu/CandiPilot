@@ -18,9 +18,11 @@ class Settings(BaseSettings):
     # Claude : le cerveau. Sans clé (ou avec CANDIPILOT_FAKE_LLM=1), un cerveau simulé déterministe est utilisé.
     anthropic_api_key: str = Field("", alias="ANTHROPIC_API_KEY")
     fake_llm: bool = Field(False, alias="CANDIPILOT_FAKE_LLM")
-    model_fast: str = Field("claude-haiku-5-5", alias="CANDIPILOT_MODEL_FAST")    # matching (volume)
+    # Sonnet partout : la qualité de la notation et du dépôt prime. Haiku reste possible par variable
+    # d'environnement pour qui veut réduire le coût (il note par paliers et trouve de faux écarts).
+    model_fast: str = Field("claude-sonnet-5-5", alias="CANDIPILOT_MODEL_FAST")    # analyse des offres
     model_smart: str = Field("claude-sonnet-5-5", alias="CANDIPILOT_MODEL_SMART")  # CV, lettre, agent en secours
-    model_agent: str = Field("claude-haiku-5-5", alias="CANDIPILOT_MODEL_AGENT")   # agent texte : premier essai
+    model_agent: str = Field("claude-sonnet-5-5", alias="CANDIPILOT_MODEL_AGENT")  # agent texte : premier essai
     prices: str = Field("", alias="CANDIPILOT_PRICES")
     # Clés Claude personnelles : chiffrées avec ce secret (sans lui, la fonction est désactivée).
     secret_key: str = Field("", alias="CANDIPILOT_SECRET_KEY")

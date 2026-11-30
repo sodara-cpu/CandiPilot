@@ -62,9 +62,11 @@ MATCH_TOOL = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "score": {"type": "integer", "minimum": 0, "maximum": 100},
+            "score": {"type": "integer", "minimum": 0, "maximum": 100,
+                      "description": "note précise sur 100, jamais arrondie à une valeur habituelle"},
             "reasons": {"type": "array", "items": {"type": "string"}, "description": "3 points forts au plus, concrets"},
-            "gaps": {"type": "array", "items": {"type": "string"}, "description": "écarts ou risques, concrets"},
+            "gaps": {"type": "array", "items": {"type": "string"},
+                     "description": "ce qui affaiblit vraiment la candidature ; liste vide si rien. Jamais un point conforme ou une réserve à confirmer"},
             "dealbreaker": {"type": "string", "description": "critère éliminatoire non respecté, sinon chaîne vide"},
         },
         "required": ["score", "reasons", "gaps", "dealbreaker"],
@@ -233,13 +235,22 @@ class ClaudeBrain:
         return [t for t in out.get("terms", []) if isinstance(t, str)]
 
     def match(self, candidate: dict, prefs: dict, offer: dict) -> dict:
-        system = ("Tu évalues l'adéquation d'une offre d'emploi pour un candidat, comme un recruteur exigeant. "
-                  "90+ : profil idéal. 70-89 : bonne candidature. 50-69 : possible mais faible. <50 : inutile. "
-                  "Les critères du candidat (métiers, lieux, contrats, exclusions, date) sont éliminatoires, "
-                  "mais seulement s'ils sont clairement violés. Lieux : « France » couvre toute la France ; "
-                  "la ville où habite le candidat n'est ni un critère ni un défaut. Date : la date de début visée "
-                  "(criteres.start_date) prime sur la disponibilité indiquée dans le profil ; ne pas signaler d'écart entre les deux, "
-                  "et ne rendre la date éliminatoire que si l'offre est clairement incompatible avec elle. "
+        system = ("Tu évalues l'adéquation d'une offre d'emploi pour un candidat, comme un recruteur exigeant.\n"
+                  "NOTE : utilise toute l'échelle de 0 à 100 et une valeur précise, jamais une note ronde ou "
+                  "habituelle. Deux offres qui ne se valent pas ne reçoivent jamais la même note. Repères : "
+                  "90-100 profil idéal, le recruteur appelle ; 75-89 bonne candidature, à envoyer ; 60-74 passable, "
+                  "l'écart principal se défend ; 40-59 faible ; 0-39 inutile. Une offre qui correspond au métier visé "
+                  "et que rien de sérieux ne disqualifie vaut au moins 75, même si le candidat n'a pas tout : un "
+                  "étudiant qui postule à un stage n'a par définition pas l'expérience du poste, ce n'est pas un écart.\n"
+                  "GAPS : uniquement ce qui affaiblit vraiment la candidature aux yeux du recruteur. N'y mets JAMAIS "
+                  "un point vérifié et conforme, une absence d'objection, une remarque sur un critère respecté, ni une "
+                  "réserve à confirmer. Si rien n'affaiblit la candidature, renvoie une liste vide. Interdit d'écrire "
+                  "dans gaps une phrase contenant « pas de violation », « compatible », « à confirmer » ou « conforme ».\n"
+                  "CRITÈRES du candidat (métiers, lieux, contrats, exclusions, date) : éliminatoires seulement s'ils "
+                  "sont clairement violés. Lieux : « France » couvre toute la France, et la ville où habite le candidat "
+                  "n'est ni un critère, ni un défaut, ni une réserve de mobilité. Date : la date de début visée "
+                  "(criteres.start_date) prime sur la disponibilité du profil ; ne signale pas d'écart entre les deux, "
+                  "et ne rends la date éliminatoire que si l'offre est clairement incompatible avec elle.\n"
                   "Rédige reasons, gaps et dealbreaker dans la langue criteres.reasons_lang (fr : français, en : anglais).")
         return self._call(self.s.model_fast, system, MATCH_TOOL,
                           {"candidat": candidate, "criteres": prefs, "offre": offer}, 800)
