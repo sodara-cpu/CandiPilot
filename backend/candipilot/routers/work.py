@@ -216,6 +216,48 @@ def application(app_id: int, db: Session = Depends(get_db, scope="function"), us
     return out
 
 
+@router.get("/ops/accounts")
+def ops_accounts(db: Session = Depends(get_db, scope="function"), user: User = Depends(current_user)):
+    """Diagnostic exploitant : où en est chaque compte (compteurs seulement, pas le contenu des offres)."""
+    from collections import Counter
+
+    from ..models import User as U
+    if not pipeline.is_admin(user):
+        raise HTTPException(403, "Réservé à l'exploitant.")
+    out = []
+    for u in db.scalars(select(U).order_by(U.id)):
+        offers = db.execute(select(Offer.score, Offer.source, Offer.description, Offer.score_reasons)
+                            .where(Offer.user_id == u.id)).all()
+        pending_read = sum(1 for sc, src, d, _ in offers if sc is None and src in pipeline.BROWSER_READ_SOURCES and not d)
+        reasons = Counter()
+        for sc, _, _, sr in offers:
+            if sc == 0:
+                r = (sr or {}).get("dealbreaker") or ((sr or {}).get("gaps") or [""])[0] or "?"
+                reasons[r.split(":")[0].strip()[:60]] += 1
+        apps = Counter(a.status.value for a in db.scalars(select(Application).where(Application.user_id == u.id)))
+        tq = db.execute(select(Task.kind, Task.status, func.count(Task.id)).where(Task.user_id == u.id,
+                        Task.status.in_(("queued", "running"))).group_by(Task.kind, Task.status)).all()
+        last = db.scalar(select(Event).where(Event.user_id == u.id, Event.kind == "discover")
+                         .order_by(Event.id.desc()).limit(1))
+        issue = db.scalar(select(Event).where(Event.user_id == u.id, Event.kind == "brain_issue")
+                          .order_by(Event.id.desc()).limit(1))
+        out.append({
+            "user": u.id, "email": u.email, "own_key": bool(u.anthropic_key_enc), "paused": u.paused,
+            "extension_version": u.extension_version,
+            "offers": {"total": len(offers), "analysees_retenues": sum(1 for sc, *_ in offers if (sc or 0) > 0),
+                       "ecartees_sans_ia": sum(1 for sc, *_ in offers if sc == 0),
+                       "en_attente_lecture_extension": pending_read,
+                       "en_attente_analyse": sum(1 for sc, *_ in offers if sc is None) - pending_read},
+            "motifs_ecartees": dict(reasons.most_common(6)),
+            "applications": dict(apps),
+            "taches": [{"kind": k, "status": st, "n": int(n)} for k, st, n in tq],
+            "derniere_recherche": {"at": last.created_at.isoformat(), "found": (last.data or {}).get("found"),
+                                   "new": (last.data or {}).get("new")} if last else None,
+            "dernier_blocage": {"at": issue.created_at.isoformat(), "cause": (issue.data or {}).get("cause")} if issue else None,
+        })
+    return out
+
+
 @router.get("/usage")
 def usage_summary(days: int = 30, everyone: int = 0, db: Session = Depends(get_db, scope="function"),
                   user: User = Depends(current_user)):

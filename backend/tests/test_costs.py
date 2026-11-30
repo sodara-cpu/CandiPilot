@@ -255,3 +255,12 @@ def test_surveillance_de_confirmation_econome(client, sent, monkeypatch):
     finally:
         brain.set_brain(None)
     assert r["status"] == "submitted" and len(b.models) == 1             # confirmation reconnue sans Claude
+
+
+def test_diagnostic_exploitant(client, sent, monkeypatch):
+    _signup(client, "diag@test.fr")
+    assert client.get("/api/ops/accounts").status_code == 403
+    monkeypatch.setattr(get_settings(), "admin_emails", "diag@test.fr")
+    rows = client.get("/api/ops/accounts").json()
+    me = next(r for r in rows if r["email"] == "diag@test.fr")
+    assert "offers" in me and "motifs_ecartees" in me and "own_key" in me
